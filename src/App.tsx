@@ -7,50 +7,205 @@ import {
   ArrowUpDown,
   Sparkles,
   LogOut,
-  Trophy,
   Play,
+  Bell,
+  X,
+  Eye,
+  AlertTriangle,
+  Pause,
+  MessageCircleQuestion,
+  Lightbulb,
+  Save,
+  Check,
+  Camera,
+  Users,
+  RotateCcw,
+  Shuffle,
+  Undo2,
+  UserPlus,
+  Lock,
+  ArrowUp,
+  ChevronDown,
+  ChevronUp,
+  Trophy,
+  BarChart3,
 } from 'lucide-react';
 import {
+  BotSkillLevel,
   Card,
   GameState,
+  HandSortOrder,
+  HumanPlayerSetup,
   Language,
   MatchStats,
   Meld,
   Player,
+  PlayerGender,
+  PlayerHint,
+  Rank,
+  SavedCustomPlayer,
+  TableActionEvent,
+  TeamId,
 } from './types/canasta';
 import {
+  appendTableAction,
   canAddCardsToMeld,
+  canLastFootCardLegallyFinish,
   canPickUpDiscardPile,
   canTeamGoOut,
+  computeStrategicHint,
   createInitialRoundState,
+  drawCardsForPlayer,
+  evaluateBotPartnerGoOutAnswer,
   executeBotTurn,
   finalizeRound,
+  formatCardShort,
   getActivePile,
   getCardPoints,
+  getExtendMeldBlockReason,
   getOpeningThreshold,
   getTeamCanastaCounts,
+  getUnmeldedCardPenalty,
   groupSelectionIntoMelds,
+  hasPlayerOpened,
   isThreeCard,
+  isWildCard,
+  placeOpeningMeldsOnTeamTable,
+  resolveCutPhase,
+  shufflePersonalDeck,
   sortCards,
+  sortMeldsAscending,
+  totalPersonalDeckCount,
 } from './engine/canastaRules';
-import { COPY } from './i18n/translations';
+import { COPY, SUPPORTED_LANGUAGES, isSupportedLanguage } from './i18n/translations';
 import { soundFx } from './utils/sound';
 import { PlayingCard } from './components/PlayingCard';
 import { MeldGroup } from './components/MeldGroup';
 import { RulesModal } from './components/RulesModal';
 import { RoundSummaryModal } from './components/RoundSummaryModal';
+import { CutDeckModal } from './components/CutDeckModal';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineBadge } from './components/OfflineBadge';
+import { TableOverviewModal } from './components/TableOverviewModal';
+import { ImpureMeldBuilderModal } from './components/ImpureMeldBuilderModal';
+import { PlayerAvatar } from './components/PlayerAvatar';
+import { AvatarPhotosModal } from './components/AvatarPhotosModal';
+import jgLogo from './assets/images/jg_logo.webp';
+import {
+  SkillAvatarId,
+  getCombinedPlayerRoster,
+  getDefaultAvatarIdForPlayer,
+  getDefaultProfileByName,
+  getDefaultProfilesForLanguage,
+  getPlayerNameColorClass,
+  getPlayerNameColorOnLightClass,
+  getPronouns,
+  getSavedPhotoForName,
+  getSkillBadgeOnLightClasses,
+  loadSavedCustomPlayers,
+  loadSavedPlayerPhotos,
+  mapBuiltinNameToLanguage,
+  normalizePlayerPhotoKey,
+  resolvePlayerGender,
+  resolvePlayerSkill,
+  saveCustomPlayers,
+  savePlayerPhotos,
+} from './data/players';
 
 const STORAGE_GAME_KEY = 'canasta_iphone_active_game_v1';
 const STORAGE_STATS_KEY = 'canasta_iphone_stats_v1';
 const STORAGE_LANG_KEY = 'canasta_iphone_lang_v1';
+const STORAGE_PLAYER_KEY = 'canasta_iphone_player_v1';
+const STORAGE_LINEUP_KEY = 'canasta_iphone_lineup_v1';
+const STORAGE_TEAM_NAMES_KEY = 'canasta_iphone_team_names_v1';
+
+const BOT_TEAM_PRESETS: Record<Language, readonly string[]> = {
+  en: [
+    'Royal Aces',
+    'Wild Jokers',
+    'Rimouski Sharks',
+    'Diamond Kings',
+    'Golden Canastas',
+    'Velvet Spades',
+    'Midnight Dealers',
+    'Lucky Sevens',
+    'Grand Slammers',
+    'Card Wizards',
+  ],
+  fr: [
+    'Les As Royaux',
+    'Les Jokers Fous',
+    'Les Requins de Rimouski',
+    'Les Rois du Carreau',
+    "Canastas d'Or",
+    'Les Piques de Velours',
+    'Les Sept Chanceux',
+    'Les Maîtres du Jeu',
+    'As de Cœur',
+    'Les Stratèges',
+  ],
+  es: [
+    'Ases Reales',
+    'Comodines Locos',
+    'Tiburones de Rimouski',
+    'Reyes de Diamante',
+    'Canastas de Oro',
+    'Picas de Terciopelo',
+    'Sietes de la Suerte',
+    'Maestros del Naipes',
+  ],
+  de: [
+    'Königliche Asse',
+    'Wilde Joker',
+    'Rimouski Haie',
+    'Karo-Könige',
+    'Goldene Canastas',
+    'Samt-Pik',
+    'Glückliche Sieben',
+    'Kartenmeister',
+  ],
+  it: [
+    'Assi Reali',
+    'Jolly Pazzi',
+    'Squali di Rimouski',
+    'Re di Quadri',
+    "Canasta d'Oro",
+    'Picche di Velluto',
+    'Sette Fortunati',
+    'Maestri di Carte',
+  ],
+};
+
+function reconcileBotLineup(
+  humanName: string,
+  lang: Language,
+  customPlayers: readonly SavedCustomPlayer[],
+  candidate?: [string, string, string] | null
+): [string, string, string] {
+  const humanNorm = humanName.trim().toLowerCase();
+  const rosterNames = getCombinedPlayerRoster(lang, customPlayers).map((p) => p.name);
+  const pool = rosterNames.filter((n) => n.toLowerCase() !== humanNorm);
+  const picked: string[] = [];
+  if (candidate) {
+    for (const name of candidate) {
+      const match = pool.find((p) => p.toLowerCase() === name.trim().toLowerCase());
+      if (match && !picked.includes(match)) {
+        picked.push(match);
+      }
+    }
+  }
+  for (const fallback of pool) {
+    if (picked.length >= 3) break;
+    if (!picked.includes(fallback)) picked.push(fallback);
+  }
+  return [picked[0], picked[1], picked[2]];
+}
 
 export default function App() {
   const [lang, setLang] = useState<Language>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_LANG_KEY);
-      return saved === 'fr' ? 'fr' : 'en';
+      return isSupportedLanguage(saved) ? saved : 'en';
     } catch {
       return 'en';
     }
@@ -81,25 +236,239 @@ export default function App() {
     return null;
   });
 
+  const [savedPlayerPhotos, setSavedPlayerPhotos] = useState<Record<string, string>>(() =>
+    loadSavedPlayerPhotos()
+  );
+
+  const [customPlayers, setCustomPlayers] = useState<SavedCustomPlayer[]>(() =>
+    loadSavedCustomPlayers()
+  );
+
+  const [humanSetup, setHumanSetup] = useState<HumanPlayerSetup>(() => {
+    const photos = loadSavedPlayerPhotos();
+    const savedCustom = loadSavedCustomPlayers();
+    const defaultLead = getDefaultProfilesForLanguage(lang)[1];
+    try {
+      const raw = localStorage.getItem(STORAGE_PLAYER_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as HumanPlayerSetup;
+        if (parsed && typeof parsed.name === 'string') {
+          const name = parsed.name || defaultLead.name;
+          const prof = getDefaultProfileByName(name, savedCustom);
+          const storedPhoto =
+            getSavedPhotoForName(photos, name) ??
+            (parsed.avatarId === 'custom' ? parsed.customAvatarDataUrl : undefined);
+          return {
+            name,
+            gender: parsed.gender === 'female' ? 'female' : 'male',
+            avatarId: storedPhoto
+              ? 'custom'
+              : prof?.defaultAvatarId || parsed.avatarId || defaultLead.defaultAvatarId,
+            customAvatarDataUrl: storedPhoto,
+          };
+        }
+      }
+    } catch {
+      // ignore
+    }
+    const defaultPhoto = getSavedPhotoForName(photos, defaultLead.name);
+    return {
+      name: defaultLead.name,
+      gender: defaultLead.gender,
+      avatarId: defaultPhoto ? 'custom' : defaultLead.defaultAvatarId,
+      customAvatarDataUrl: defaultPhoto,
+    };
+  });
+
+  // [West Opponent (Left), Partner (Your Team), East Opponent (Right)]
+  const [selectedBots, setSelectedBots] = useState<[string, string, string]>(() => {
+    const savedCustom = loadSavedCustomPlayers();
+    const langDefs = getDefaultProfilesForLanguage(lang);
+    try {
+      const raw = localStorage.getItem(STORAGE_LINEUP_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as unknown;
+        if (Array.isArray(parsed) && parsed.length === 3 && parsed.every((x) => typeof x === 'string')) {
+          return reconcileBotLineup(
+            humanSetup.name,
+            lang,
+            savedCustom,
+            parsed as [string, string, string]
+          );
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return reconcileBotLineup(humanSetup.name, lang, savedCustom, [
+      langDefs[0].name,
+      langDefs[3].name,
+      langDefs[4].name,
+    ]);
+  });
+
+  const [teamNamesSetup, setTeamNamesSetup] = useState<{ team1: string; team2: string }>(() => {
+    const defaultBotTeam = BOT_TEAM_PRESETS[lang][0];
+    try {
+      const raw = localStorage.getItem(STORAGE_TEAM_NAMES_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<{ team1: string; team2: string }>;
+        if (parsed && typeof parsed === 'object') {
+          return {
+            team1: typeof parsed.team1 === 'string' ? parsed.team1.slice(0, 24) : '',
+            team2:
+              typeof parsed.team2 === 'string' && parsed.team2.trim()
+                ? parsed.team2.slice(0, 24)
+                : defaultBotTeam,
+          };
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return { team1: '', team2: defaultBotTeam };
+  });
+
   const [game, setGame] = useState<GameState | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [sortMode, setSortMode] = useState<'rank' | 'suit'>('rank');
-  const [meldTab, setMeldTab] = useState<'team1' | 'team2'>('team1');
+  const [sortMode, setSortMode] = useState<HandSortOrder>('asc');
+  const [meldTab, setMeldTab] = useState<'both' | 'team1' | 'team2'>('both');
+  const [statusStripCollapsed, setStatusStripCollapsed] = useState(false);
+  const [roundStatsModalOpen, setRoundStatsModalOpen] = useState(false);
   const [rulesOpen, setRulesOpen] = useState(false);
   const [muted, setMuted] = useState(false);
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
+  const [footPopup, setFootPopup] = useState<{
+    player: Player;
+    playerName: string;
+    teamId: TeamId;
+    canContinue: boolean;
+  } | null>(null);
+  const [actionLogOpen, setActionLogOpen] = useState(false);
+  const [seenActionIds, setSeenActionIds] = useState<string[]>([]);
+  const [visibleActionBanner, setVisibleActionBanner] = useState<TableActionEvent | null>(null);
+  const [pendingMeldChoiceRanks, setPendingMeldChoiceRanks] = useState<Rank[] | null>(null);
+  const [justDrawnIds, setJustDrawnIds] = useState<string[]>([]);
+  const [tableViewOpen, setTableViewOpen] = useState(false);
+  const [botPaused, setBotPaused] = useState(false);
+  const [ruleAlert, setRuleAlert] = useState<{ title: string; message: string } | null>(null);
+  const [humanGoOutApproved, setHumanGoOutApproved] = useState<boolean | null>(null);
+  const [activeHint, setActiveHint] = useState<PlayerHint | null>(null);
+  const [wildPairings, setWildPairings] = useState<Record<string, Rank>>({});
+  const [handWildDrag, setHandWildDrag] = useState<{
+    card: Card;
+    x: number;
+    y: number;
+    overRank: Rank | null;
+  } | null>(null);
+  const [impureBuilderOpen, setImpureBuilderOpen] = useState(false);
+  const [quitConfirmOpen, setQuitConfirmOpen] = useState(false);
+  const [avatarPhotosModalOpen, setAvatarPhotosModalOpen] = useState(false);
+  const [justSavedFlash, setJustSavedFlash] = useState(false);
+  const [partnerHighlightFlash, setPartnerHighlightFlash] = useState(false);
+  const [teamSetupModalOpen, setTeamSetupModalOpen] = useState(false);
+  const [turnMeldHistory, setTurnMeldHistory] = useState<GameState[]>([]);
+  const [partnerAskModal, setPartnerAskModal] = useState<{
+    approved: boolean;
+    message: string;
+    pendingFinish?: { kind: 'meld'; mode: 'new' | 'extend' } | { kind: 'extend'; meldId: string };
+  } | null>(null);
 
   const feedbackTimerRef = useRef<number | null>(null);
+  const ruleAlertTimerRef = useRef<number | null>(null);
+  const actionBannerTimerRef = useRef<number | null>(null);
+  const lastNotifiedActionIdRef = useRef<string | null>(null);
+  const justDrawnTimerRef = useRef<number | null>(null);
+  const footPopupTimerRef = useRef<number | null>(null);
+  const savedFlashTimerRef = useRef<number | null>(null);
+  const partnerFlashTimerRef = useRef<number | null>(null);
+  const teamSetupRef = useRef<HTMLDivElement | null>(null);
+  const suppressClickCardIdRef = useRef<string | null>(null);
+  const prevInFootRef = useRef<boolean[]>([false, false, false, false]);
   const recordedGameOverRef = useRef(false);
 
   const t = COPY[lang];
   const fr = lang === 'fr';
 
+  const clearJustDrawn = () => {
+    if (justDrawnTimerRef.current) {
+      window.clearTimeout(justDrawnTimerRef.current);
+      justDrawnTimerRef.current = null;
+    }
+    setJustDrawnIds([]);
+  };
+
+  const dismissActionBanner = () => {
+    if (actionBannerTimerRef.current) {
+      window.clearTimeout(actionBannerTimerRef.current);
+      actionBannerTimerRef.current = null;
+    }
+    setVisibleActionBanner(null);
+  };
+
   const showFeedback = (msg: string) => {
     setFeedbackMsg(msg);
     if (feedbackTimerRef.current) window.clearTimeout(feedbackTimerRef.current);
-    feedbackTimerRef.current = window.setTimeout(() => setFeedbackMsg(null), 2800);
+    feedbackTimerRef.current = window.setTimeout(() => setFeedbackMsg(null), 3200);
   };
+
+  const showRuleAlert = (title: string, message: string) => {
+    setRuleAlert({ title, message });
+    showFeedback(message);
+    if (ruleAlertTimerRef.current) window.clearTimeout(ruleAlertTimerRef.current);
+    ruleAlertTimerRef.current = window.setTimeout(() => setRuleAlert(null), 4200);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (feedbackTimerRef.current) window.clearTimeout(feedbackTimerRef.current);
+      if (ruleAlertTimerRef.current) window.clearTimeout(ruleAlertTimerRef.current);
+      if (actionBannerTimerRef.current) window.clearTimeout(actionBannerTimerRef.current);
+      if (justDrawnTimerRef.current) window.clearTimeout(justDrawnTimerRef.current);
+      if (footPopupTimerRef.current) window.clearTimeout(footPopupTimerRef.current);
+      if (savedFlashTimerRef.current) window.clearTimeout(savedFlashTimerRef.current);
+      if (partnerFlashTimerRef.current) window.clearTimeout(partnerFlashTimerRef.current);
+    };
+  }, []);
+
+  // Show the red action notification briefly (~3s) when a new table event arrives, then auto-hide it
+  const latestGameAction = game?.actionLog?.[0] ?? null;
+  const latestGameActionId = latestGameAction?.id ?? null;
+  useEffect(() => {
+    if (!game) {
+      lastNotifiedActionIdRef.current = null;
+      dismissActionBanner();
+      return;
+    }
+    if (!latestGameAction || !latestGameActionId) return;
+    if (lastNotifiedActionIdRef.current === latestGameActionId) return;
+    lastNotifiedActionIdRef.current = latestGameActionId;
+
+    setVisibleActionBanner(latestGameAction);
+    if (actionBannerTimerRef.current) window.clearTimeout(actionBannerTimerRef.current);
+    actionBannerTimerRef.current = window.setTimeout(() => {
+      setVisibleActionBanner(null);
+      actionBannerTimerRef.current = null;
+    }, 3000);
+  }, [Boolean(game), latestGameActionId]);
+
+  // Tap anywhere on screen to lower raised drawn cards immediately (bypassing the 5-second timer)
+  useEffect(() => {
+    if (justDrawnIds.length === 0) return;
+    let armed = false;
+    const armTimer = window.setTimeout(() => {
+      armed = true;
+    }, 150);
+    const onPointerDown = () => {
+      if (!armed) return;
+      clearJustDrawn();
+    };
+    window.addEventListener('pointerdown', onPointerDown, true);
+    return () => {
+      window.clearTimeout(armTimer);
+      window.removeEventListener('pointerdown', onPointerDown, true);
+    };
+  }, [justDrawnIds.length]);
 
   useEffect(() => {
     try {
@@ -109,17 +478,58 @@ export default function App() {
     }
   }, [lang]);
 
-  // Persist active game
   useEffect(() => {
-    if (!game) return;
     try {
-      if (game.status === 'GAME_OVER') {
-        localStorage.removeItem(STORAGE_GAME_KEY);
-        setSavedGame(null);
-      } else {
-        localStorage.setItem(STORAGE_GAME_KEY, JSON.stringify(game));
-        setSavedGame(game);
-      }
+      localStorage.setItem(STORAGE_PLAYER_KEY, JSON.stringify(humanSetup));
+    } catch {
+      // ignore
+    }
+  }, [humanSetup]);
+
+  useEffect(() => {
+    savePlayerPhotos(savedPlayerPhotos);
+  }, [savedPlayerPhotos]);
+
+  useEffect(() => {
+    saveCustomPlayers(customPlayers);
+  }, [customPlayers]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_LINEUP_KEY, JSON.stringify(selectedBots));
+    } catch {
+      // ignore
+    }
+  }, [selectedBots]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_TEAM_NAMES_KEY, JSON.stringify(teamNamesSetup));
+    } catch {
+      // ignore
+    }
+  }, [teamNamesSetup]);
+
+  // Keep the 3 chosen table players distinct from the human player's name and synced with roster
+  useEffect(() => {
+    setSelectedBots((prev) => {
+      const next = reconcileBotLineup(
+        humanSetup.name || getDefaultProfilesForLanguage(lang)[1].name,
+        lang,
+        customPlayers,
+        prev
+      );
+      if (next[0] === prev[0] && next[1] === prev[1] && next[2] === prev[2]) return prev;
+      return next;
+    });
+  }, [humanSetup.name, lang, customPlayers]);
+
+  // Clear saved match automatically once a match finishes (explicit Save button handles saving during play)
+  useEffect(() => {
+    if (!game || game.status !== 'GAME_OVER') return;
+    try {
+      localStorage.removeItem(STORAGE_GAME_KEY);
+      setSavedGame(null);
     } catch {
       // ignore
     }
@@ -153,31 +563,407 @@ export default function App() {
     });
   }, [game]);
 
-  // Automated Bot Turn Loop
+  // Automated Bot Turn Loop (comfortably paced at 2.6s so you can follow every play, with Pause & Partner-Ask support)
   useEffect(() => {
     if (!game || game.status !== 'PLAYING') return;
+    if (botPaused || quitConfirmOpen || game.pendingGoOutRequest) return;
     const current = game.players[game.currentPlayerIndex];
     if (!current || current.isHuman) return;
 
     const timer = window.setTimeout(() => {
       setGame((prev) => {
-        if (!prev || prev.status !== 'PLAYING') return prev;
+        if (!prev || prev.status !== 'PLAYING' || prev.pendingGoOutRequest) return prev;
         const p = prev.players[prev.currentPlayerIndex];
         if (!p || p.isHuman) return prev;
         const updated = executeBotTurn(prev);
         soundFx.playTap();
         return updated;
       });
-    }, 680);
+    }, 2600);
 
     return () => window.clearTimeout(timer);
-  }, [game]);
+  }, [game, botPaused, quitConfirmOpen]);
+
+  // Reset per-turn teammate go-out approval, meld undo stack, and active hint on new draw/turn
+  useEffect(() => {
+    if (!game || game.currentPlayerIndex !== 0 || game.turnPhase === 'DRAW') {
+      setHumanGoOutApproved(null);
+      setActiveHint(null);
+      setTurnMeldHistory([]);
+    }
+  }, [game?.currentPlayerIndex, game?.turnPhase, game?.roundNumber]);
+
+  // When a round finishes, show BOTH teams' table melds first with a clear summary banner before opening stats modal
+  useEffect(() => {
+    if (game?.status === 'ROUND_SUMMARY' || game?.status === 'GAME_OVER') {
+      setRoundStatsModalOpen(false);
+      setMeldTab('both');
+      setStatusStripCollapsed(true);
+      setSelectedIds([]);
+      setActiveHint(null);
+      setImpureBuilderOpen(false);
+      soundFx.playCanasta();
+    } else {
+      setRoundStatsModalOpen(false);
+    }
+  }, [game?.status, game?.roundHistory.length]);
+
+  // Detect Foot pickup for ANY player (human or bot) and display prominent popup alert
+  useEffect(() => {
+    if (!game || game.status === 'TITLE_MENU' || game.status === 'CUT_DECK') {
+      prevInFootRef.current = [false, false, false, false];
+      return;
+    }
+
+    const prevFlags = prevInFootRef.current;
+    for (let i = 0; i < game.players.length; i += 1) {
+      const pl = game.players[i];
+      if (!prevFlags[i] && pl.inFoot && game.status === 'PLAYING') {
+        const canContinue = pl.isHuman
+          ? game.currentPlayerIndex === 0
+          : game.lastActionText.includes('kept playing');
+        setFootPopup({
+          player: pl,
+          playerName: pl.name,
+          teamId: pl.teamId,
+          canContinue,
+        });
+        soundFx.playCanasta();
+        if (footPopupTimerRef.current) window.clearTimeout(footPopupTimerRef.current);
+        footPopupTimerRef.current = window.setTimeout(() => setFootPopup(null), 4500);
+        break;
+      }
+    }
+    prevInFootRef.current = game.players.map((p) => p.inFoot);
+  }, [game, fr]);
+
+  const availableRoster = useMemo(
+    () => getCombinedPlayerRoster(lang, customPlayers),
+    [lang, customPlayers]
+  );
+
+  const handleChangeLanguage = (nextLang: Language) => {
+    if (nextLang === lang) return;
+    soundFx.playTap();
+    setLang(nextLang);
+    // Translate built-in default player names to match the selected language while keeping custom names untouched
+    const customNorms = new Set(customPlayers.map((c) => c.name.trim().toLowerCase()));
+    const curHumanNorm = humanSetup.name.trim().toLowerCase();
+    const mappedHumanName = customNorms.has(curHumanNorm)
+      ? humanSetup.name
+      : mapBuiltinNameToLanguage(humanSetup.name, nextLang);
+
+    if (mappedHumanName !== humanSetup.name) {
+      const savedPhoto = getSavedPhotoForName(savedPlayerPhotos, mappedHumanName);
+      const prof = getDefaultProfileByName(mappedHumanName, customPlayers);
+      setHumanSetup((prev) => ({
+        ...prev,
+        name: mappedHumanName,
+        gender: prof?.gender ?? prev.gender,
+        avatarId: savedPhoto ? 'custom' : prof?.defaultAvatarId ?? prev.avatarId,
+        customAvatarDataUrl: savedPhoto,
+      }));
+    }
+
+    setSelectedBots((prev) => {
+      const mapped = prev.map((n) =>
+        customNorms.has(n.trim().toLowerCase()) ? n : mapBuiltinNameToLanguage(n, nextLang)
+      ) as [string, string, string];
+      return reconcileBotLineup(mappedHumanName, nextLang, customPlayers, mapped);
+    });
+
+    setTeamNamesSetup((prev) => {
+      const prevPresets = BOT_TEAM_PRESETS[lang];
+      const nextPresets = BOT_TEAM_PRESETS[nextLang];
+      const presetIdx = prevPresets.indexOf(prev.team2);
+      return {
+        ...prev,
+        team2:
+          presetIdx >= 0
+            ? nextPresets[presetIdx % nextPresets.length]
+            : prev.team2 || nextPresets[0],
+      };
+    });
+  };
+
+  const handleSelectRosterProfile = (profileName: string) => {
+    const prof = availableRoster.find(
+      (p) => p.name.toLowerCase() === profileName.toLowerCase()
+    );
+    if (!prof) return;
+    soundFx.playTap();
+    const savedPhoto = getSavedPhotoForName(savedPlayerPhotos, prof.name);
+    setHumanSetup({
+      name: prof.name,
+      gender: prof.gender,
+      avatarId: savedPhoto ? 'custom' : prof.defaultAvatarId,
+      customAvatarDataUrl: savedPhoto,
+    });
+  };
+
+  const handleAddCustomPlayer = (
+    rawName: string,
+    gender: PlayerGender,
+    defaultAvatarId: SkillAvatarId,
+    skillLevel: BotSkillLevel = 'intermediate',
+    isHumanProfile = true
+  ): boolean => {
+    const clean = rawName.trim().slice(0, 18);
+    if (!clean) return false;
+    const norm = clean.toLowerCase();
+    const existsInCustom = customPlayers.some((c) => c.name.trim().toLowerCase() === norm);
+    const existsInDefaults = getDefaultProfilesForLanguage(lang).some(
+      (d) => d.name.toLowerCase() === norm
+    );
+    if (existsInCustom || existsInDefaults) return false;
+
+    const entry: SavedCustomPlayer = {
+      id: `cp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      name: clean,
+      gender,
+      skillLevel,
+      defaultAvatarId,
+      isHumanProfile,
+    };
+    const nextList = [entry, ...customPlayers];
+    setCustomPlayers(nextList);
+    saveCustomPlayers(nextList);
+    soundFx.playTap();
+    showFeedback(
+      isHumanProfile
+        ? fr
+          ? `Joueur Humain « ${clean} » enregistré !`
+          : `Human player "${clean}" saved!`
+        : fr
+          ? `Joueur IA « ${clean} » enregistré !`
+          : `Custom AI player "${clean}" saved!`
+    );
+    return true;
+  };
+
+  const handleToggleCustomPlayerHuman = (id: string) => {
+    const target = customPlayers.find((c) => c.id === id);
+    if (!target) return;
+    soundFx.playTap();
+    const nextHuman = !target.isHumanProfile;
+    const nextList = customPlayers.map((c) =>
+      c.id === id ? { ...c, isHumanProfile: nextHuman } : c
+    );
+    setCustomPlayers(nextList);
+    saveCustomPlayers(nextList);
+    showFeedback(
+      nextHuman
+        ? fr
+          ? `« ${target.name} » étiqueté comme joueur Humain.`
+          : `"${target.name}" tagged as Human player.`
+        : fr
+          ? `« ${target.name} » changé en Bot IA.`
+          : `"${target.name}" switched to AI Bot.`
+    );
+  };
+
+  const handleDeleteCustomPlayer = (id: string) => {
+    const target = customPlayers.find((c) => c.id === id);
+    if (!target) return;
+    soundFx.playTap();
+    const nextList = customPlayers.filter((c) => c.id !== id);
+    setCustomPlayers(nextList);
+    saveCustomPlayers(nextList);
+    showFeedback(
+      fr ? `Joueur « ${target.name} » retiré.` : `Custom player "${target.name}" removed.`
+    );
+  };
+
+  const handleUploadPhotoForPlayer = (
+    playerName: string,
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const inputEl = e.currentTarget;
+    const file = inputEl.files?.[0];
+    const trimmedName = playerName.trim() || 'Gilles';
+    if (!file) return;
+
+    const renderSquareDataUrl = (img: HTMLImageElement, size: number, quality: number): string | null => {
+      const canvas = document.createElement('canvas');
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+      const minSide = Math.min(img.width, img.height);
+      const sx = (img.width - minSide) / 2;
+      const sy = (img.height - minSide) / 2;
+      ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+      return canvas.toDataURL('image/jpeg', quality);
+    };
+
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      inputEl.value = '';
+    };
+    reader.onerror = () => {
+      showFeedback(
+        fr ? 'Impossible de lire cette photo.' : 'Could not read that photo file.'
+      );
+    };
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => {
+        showFeedback(
+          fr ? 'Format photo non pris en charge.' : 'Unsupported image format.'
+        );
+      };
+      img.onload = () => {
+        const key = normalizePlayerPhotoKey(trimmedName);
+        let dataUrl = renderSquareDataUrl(img, 160, 0.82);
+        if (!dataUrl) return;
+
+        setSavedPlayerPhotos((prev) => {
+          let candidate = { ...prev, [key]: dataUrl as string };
+          if (!savePlayerPhotos(candidate)) {
+            const smaller = renderSquareDataUrl(img, 112, 0.72);
+            if (smaller) {
+              dataUrl = smaller;
+              candidate = { ...prev, [key]: smaller };
+              savePlayerPhotos(candidate);
+            }
+          }
+          return candidate;
+        });
+
+        setHumanSetup((prev) => {
+          if (normalizePlayerPhotoKey(prev.name || 'Gilles') !== key) return prev;
+          return {
+            ...prev,
+            avatarId: 'custom',
+            customAvatarDataUrl: dataUrl ?? undefined,
+          };
+        });
+
+        soundFx.playTap();
+        showFeedback(
+          fr
+            ? `Photo enregistrée pour ${trimmedName}`
+            : `Photo saved for ${trimmedName}`
+        );
+      };
+      if (typeof reader.result === 'string') img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleResetPlayerToDefaultAvatar = (playerName: string) => {
+    const trimmedName = playerName.trim();
+    if (!trimmedName) return;
+    soundFx.playTap();
+    const key = normalizePlayerPhotoKey(trimmedName);
+    setSavedPlayerPhotos((prev) => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      savePlayerPhotos(next);
+      return next;
+    });
+    setHumanSetup((prev) => {
+      if (normalizePlayerPhotoKey(prev.name || 'Gilles') !== key) return prev;
+      return {
+        ...prev,
+        avatarId: getDefaultAvatarIdForPlayer(trimmedName, prev.gender),
+        customAvatarDataUrl: undefined,
+      };
+    });
+    showFeedback(
+      fr
+        ? `Avatar par défaut remis pour ${trimmedName}`
+        : `Default avatar restored for ${trimmedName}`
+    );
+  };
+
+  const handleSelectBotSeat = (seatIdx: 0 | 1 | 2, newName: string) => {
+    soundFx.playTap();
+    setSelectedBots((prev) => {
+      const next: [string, string, string] = [...prev];
+      const existingIdx = next.findIndex((n) => n === newName);
+      if (existingIdx !== -1 && existingIdx !== seatIdx) {
+        // Cleanly swap seats so all 3 table players remain distinct
+        next[existingIdx] = next[seatIdx];
+      }
+      next[seatIdx] = newName;
+      return reconcileBotLineup(
+        humanSetup.name || getDefaultProfilesForLanguage(lang)[1].name,
+        lang,
+        customPlayers,
+        next
+      );
+    });
+    // When selecting or changing your Teammate (seatIdx === 1), flash-highlight and scroll right up to the top of Team Setup
+    if (seatIdx === 1) {
+      setPartnerHighlightFlash(true);
+      if (partnerFlashTimerRef.current) window.clearTimeout(partnerFlashTimerRef.current);
+      partnerFlashTimerRef.current = window.setTimeout(() => setPartnerHighlightFlash(false), 950);
+      window.requestAnimationFrame(() => {
+        teamSetupRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+      });
+    }
+  };
+
+  const handleRandomizeBots = () => {
+    soundFx.playTap();
+    const humanNorm = (humanSetup.name || getDefaultProfilesForLanguage(lang)[1].name)
+      .trim()
+      .toLowerCase();
+    const pool = availableRoster
+      .map((p) => p.name)
+      .filter((n) => n.toLowerCase() !== humanNorm);
+    const shuffled = [...pool].sort(() => Math.random() - 0.5);
+    setSelectedBots([shuffled[0], shuffled[1], shuffled[2]]);
+  };
 
   const startNewMatch = () => {
     soundFx.playMeld();
     setSelectedIds([]);
-    setMeldTab('team1');
-    const fresh = createInitialRoundState(1, { team1: 0, team2: 0 }, [], 0);
+    clearJustDrawn();
+    setTableViewOpen(false);
+    setBotPaused(false);
+    setRuleAlert(null);
+    setHumanGoOutApproved(null);
+    setActiveHint(null);
+    setWildPairings({});
+    setImpureBuilderOpen(false);
+    setQuitConfirmOpen(false);
+    setPartnerAskModal(null);
+    setTurnMeldHistory([]);
+    setMeldTab('both');
+    setRoundStatsModalOpen(false);
+    setStatusStripCollapsed(false);
+    setFootPopup(null);
+    setActionLogOpen(false);
+    setSeenActionIds([]);
+    setPendingMeldChoiceRanks(null);
+    const fallbackName = getDefaultProfilesForLanguage(lang)[1].name;
+    const cleanName = humanSetup.name.trim() || fallbackName;
+    const savedPhoto = getSavedPhotoForName(savedPlayerPhotos, cleanName);
+    const cleanSetup: HumanPlayerSetup = {
+      ...humanSetup,
+      name: cleanName,
+      avatarId: savedPhoto ? 'custom' : humanSetup.avatarId,
+      customAvatarDataUrl: savedPhoto,
+    };
+    const finalBots = reconcileBotLineup(cleanName, lang, customPlayers, selectedBots);
+    const resolvedTeamNames: Record<TeamId, string> = {
+      team1: teamNamesSetup.team1.trim() || `${cleanName} & ${finalBots[1]}`,
+      team2: teamNamesSetup.team2.trim() || BOT_TEAM_PRESETS[lang][0],
+    };
+    const fresh = createInitialRoundState(
+      1,
+      { team1: 0, team2: 0 },
+      [],
+      0,
+      finalBots,
+      cleanSetup,
+      savedPlayerPhotos,
+      customPlayers,
+      resolvedTeamNames
+    );
     setGame(fresh);
   };
 
@@ -185,7 +971,158 @@ export default function App() {
     if (!savedGame) return;
     soundFx.playTap();
     setSelectedIds([]);
-    setGame(savedGame);
+    clearJustDrawn();
+    setTableViewOpen(false);
+    setBotPaused(false);
+    setRuleAlert(null);
+    setHumanGoOutApproved(null);
+    setActiveHint(null);
+    setWildPairings({});
+    setImpureBuilderOpen(false);
+    setQuitConfirmOpen(false);
+    setPartnerAskModal(null);
+    setFootPopup(null);
+    setActionLogOpen(false);
+    setPendingMeldChoiceRanks(null);
+    // Sync any updated permanent personal photos onto the resumed match
+    const syncedGame = structuredClone(savedGame) as GameState;
+    for (const pl of syncedGame.players) {
+      const savedPhoto = getSavedPhotoForName(savedPlayerPhotos, pl.name);
+      if (savedPhoto) {
+        pl.avatarId = 'custom';
+        pl.customAvatarDataUrl = savedPhoto;
+      } else if (pl.avatarId === 'custom') {
+        pl.avatarId = getDefaultAvatarIdForPlayer(pl.name, pl.gender);
+        pl.customAvatarDataUrl = undefined;
+      }
+    }
+    prevInFootRef.current = syncedGame.players.map((p) => p.inFoot);
+    setGame(syncedGame);
+  };
+
+  const handleSaveGame = (exitToMenu = false) => {
+    if (!game) return;
+    try {
+      const snapshot = structuredClone(game) as GameState;
+      localStorage.setItem(STORAGE_GAME_KEY, JSON.stringify(snapshot));
+      setSavedGame(snapshot);
+      soundFx.playMeld();
+      setJustSavedFlash(true);
+      if (savedFlashTimerRef.current) window.clearTimeout(savedFlashTimerRef.current);
+      savedFlashTimerRef.current = window.setTimeout(() => setJustSavedFlash(false), 2200);
+      if (exitToMenu) {
+        setQuitConfirmOpen(false);
+        setSelectedIds([]);
+        clearJustDrawn();
+        setTableViewOpen(false);
+        setBotPaused(false);
+        setActiveHint(null);
+        setWildPairings({});
+        setImpureBuilderOpen(false);
+        setPartnerAskModal(null);
+        setGame(null);
+      } else {
+        showFeedback(
+          fr
+            ? 'Partie sauvegardée ! Vous pourrez continuer plus tard.'
+            : 'Game saved! You can continue later.'
+        );
+      }
+    } catch {
+      showFeedback(fr ? 'Impossible de sauvegarder la partie.' : 'Could not save game progress.');
+    }
+  };
+
+  const handleQuitWithoutSaving = () => {
+    soundFx.playTap();
+    setQuitConfirmOpen(false);
+    setSelectedIds([]);
+    clearJustDrawn();
+    setTableViewOpen(false);
+    setBotPaused(false);
+    setRuleAlert(null);
+    setHumanGoOutApproved(null);
+    setActiveHint(null);
+    setWildPairings({});
+    setImpureBuilderOpen(false);
+    setPartnerAskModal(null);
+    setFootPopup(null);
+    setActionLogOpen(false);
+    setPendingMeldChoiceRanks(null);
+    setGame(null);
+  };
+
+  const handleAnswerPartnerGoOut = (approved: boolean) => {
+    if (!game || !game.pendingGoOutRequest) return;
+    soundFx.playTap();
+    const updated = executeBotTurn(game, approved);
+    setGame(updated);
+  };
+
+  const handleAskPartnerToFinish = (
+    pendingFinish?: { kind: 'meld'; mode: 'new' | 'extend' } | { kind: 'extend'; meldId: string }
+  ) => {
+    if (!game) return;
+    soundFx.playTap();
+    const reply = evaluateBotPartnerGoOutAnswer(game, 2);
+    setHumanGoOutApproved(reply.approved);
+    let reasonText = fr ? reply.reasonFr : reply.reasonEn;
+    // If partner says NO while human has already melded down to 1 card in Foot, bring back the last placed cards so they can discard validly
+    const hp = game.players[0];
+    if (!reply.approved && hp?.inFoot && hp.foot.length === 1 && turnMeldHistory.length > 0) {
+      const restored = turnMeldHistory[turnMeldHistory.length - 1];
+      setTurnMeldHistory((prev) => prev.slice(0, -1));
+      setSelectedIds([]);
+      setGame(restored);
+      reasonText = fr
+        ? `${reply.reasonFr} Vos dernières cartes placées ont été remises en main pour que vous puissiez défausser validement.`
+        : `${reply.reasonEn} Your last placed cards were returned to your hand so you can end your turn with a valid discard.`;
+    }
+    setPartnerAskModal({
+      approved: reply.approved,
+      message: reasonText,
+      pendingFinish: reply.approved ? pendingFinish : undefined,
+    });
+  };
+
+  const handleReturnLastTurnMelds = () => {
+    if (turnMeldHistory.length === 0) return;
+    soundFx.playTap();
+    const restored = turnMeldHistory[turnMeldHistory.length - 1];
+    setTurnMeldHistory((prev) => prev.slice(0, -1));
+    setSelectedIds([]);
+    setActiveHint(null);
+    setGame(restored);
+    showFeedback(
+      fr
+        ? 'Dernières cartes placées remises en main.'
+        : 'Last placed cards returned to your hand.'
+    );
+  };
+
+  const handleShufflePersonalDeck = () => {
+    if (!game || game.status !== 'CUT_DECK') return;
+    soundFx.playTap();
+    const next = structuredClone(game) as GameState;
+    next.players[0].personalDeck = shufflePersonalDeck(next.players[0].personalDeck);
+    setGame(next);
+  };
+
+  const handlePerformCut = (cutCount: number) => {
+    if (!game || game.status !== 'CUT_DECK') return;
+    const resolved = resolveCutPhase(game, cutCount);
+    const humanBonus = resolved.players[0]?.bonusEarned;
+    if (humanBonus) soundFx.playCanasta();
+    else soundFx.playMeld();
+    setGame(resolved);
+  };
+
+  const handleStartAfterCut = () => {
+    if (!game || game.status !== 'CUT_DECK') return;
+    soundFx.playTap();
+    setSelectedIds([]);
+    clearJustDrawn();
+    setGame({ ...game, status: 'PLAYING' });
   };
 
   const toggleMute = () => {
@@ -196,10 +1133,58 @@ export default function App() {
 
   const humanPlayer: Player | undefined = game?.players[0];
   const isHumanTurn = Boolean(game && game.status === 'PLAYING' && game.currentPlayerIndex === 0);
+  const humanHasOpened = Boolean(game && humanPlayer && hasPlayerOpened(game, humanPlayer));
+
+  // Order human hand by rank (asc/desc) while visually seating any dragged wild cards directly beside their chosen natural rank
   const humanActiveCards = useMemo(() => {
     if (!humanPlayer) return [];
-    return sortCards(getActivePile(humanPlayer), sortMode);
-  }, [humanPlayer, sortMode]);
+    const baseSorted = sortCards(getActivePile(humanPlayer), sortMode);
+    const activeNaturalRanks = new Set(
+      baseSorted.filter((c) => !isWildCard(c) && !isThreeCard(c)).map((c) => c.rank)
+    );
+
+    const pairedWildsByRank = new Map<Rank, Card[]>();
+    const pairedWildIds = new Set<string>();
+    for (const c of baseSorted) {
+      if (!isWildCard(c)) continue;
+      const targetRank = wildPairings[c.id];
+      if (targetRank && activeNaturalRanks.has(targetRank)) {
+        const list = pairedWildsByRank.get(targetRank) || [];
+        list.push(c);
+        pairedWildsByRank.set(targetRank, list);
+        pairedWildIds.add(c.id);
+      }
+    }
+
+    if (pairedWildIds.size === 0) return baseSorted;
+
+    const ordered: Card[] = [];
+    for (let i = 0; i < baseSorted.length; i += 1) {
+      const card = baseSorted[i];
+      if (pairedWildIds.has(card.id)) continue;
+      ordered.push(card);
+
+      if (!isWildCard(card) && !isThreeCard(card) && pairedWildsByRank.has(card.rank)) {
+        // Insert paired wild cards directly beside the last card of this rank
+        let hasMoreOfRank = false;
+        for (let k = i + 1; k < baseSorted.length; k += 1) {
+          if (!pairedWildIds.has(baseSorted[k].id) && baseSorted[k].rank === card.rank) {
+            hasMoreOfRank = true;
+            break;
+          }
+        }
+        if (!hasMoreOfRank) {
+          ordered.push(...(pairedWildsByRank.get(card.rank) ?? []));
+        }
+      }
+    }
+    return ordered;
+  }, [humanPlayer, sortMode, wildPairings]);
+
+  const humanWildCardsInHand = useMemo(
+    () => humanActiveCards.filter(isWildCard),
+    [humanActiveCards]
+  );
 
   const selectedCards = useMemo(() => {
     const set = new Set(selectedIds);
@@ -212,10 +1197,114 @@ export default function App() {
   );
 
   const toggleCardSelect = (cardId: string) => {
+    if (suppressClickCardIdRef.current === cardId) {
+      suppressClickCardIdRef.current = null;
+      return;
+    }
     soundFx.playTap();
     setSelectedIds((prev) =>
       prev.includes(cardId) ? prev.filter((id) => id !== cardId) : [...prev, cardId]
     );
+  };
+
+  // Drag any wild card directly beside natural cards in your hand to build Impure melds like real life
+  const handleHandWildPointerDown = (card: Card, e: React.PointerEvent) => {
+    if (!isWildCard(card)) return;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let moved = false;
+
+    const detectHandRank = (clientX: number, clientY: number): Rank | null => {
+      const els = document.elementsFromPoint(clientX, clientY);
+      for (const el of els) {
+        const node = (el as HTMLElement).closest?.('[data-hand-drop-rank]') as HTMLElement | null;
+        if (node) {
+          const r = node.getAttribute('data-hand-drop-rank');
+          if (r) return r as Rank;
+        }
+      }
+      return null;
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      if (!moved && Math.hypot(dx, dy) < 10) return;
+      moved = true;
+      suppressClickCardIdRef.current = card.id;
+      const overRank = detectHandRank(ev.clientX, ev.clientY);
+      setHandWildDrag({ card, x: ev.clientX, y: ev.clientY, overRank });
+    };
+
+    const onUp = (ev: PointerEvent) => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+
+      setHandWildDrag(null);
+      if (!moved) return;
+
+      const dropRank = detectHandRank(ev.clientX, ev.clientY);
+      if (!dropRank) {
+        // Dropped away from naturals -> return wild to default spot if it was paired
+        if (wildPairings[card.id]) {
+          soundFx.playTap();
+          setWildPairings((prev) => {
+            const next = { ...prev };
+            delete next[card.id];
+            return next;
+          });
+        }
+        return;
+      }
+
+      if (dropRank === '3') {
+        showRuleAlert(
+          fr ? 'Action interdite' : 'Not Allowed',
+          fr ? 'Impossible de placer un wild avec des 3.' : 'Cannot place a wild card beside 3s.'
+        );
+        return;
+      }
+
+      const naturalsOfRank = humanActiveCards.filter((c) => !isWildCard(c) && c.rank === dropRank);
+      const currentWildsOnRank = Object.entries(wildPairings).filter(
+        ([id, r]) => r === dropRank && id !== card.id && humanActiveCards.some((c) => c.id === id)
+      ).length;
+
+      if (naturalsOfRank.length < 2) {
+        showFeedback(
+          fr
+            ? `Il faut au moins 2 ${dropRank} naturels pour y glisser un wild.`
+            : `Need at least 2 natural ${dropRank}s to place a wild beside them.`
+        );
+        return;
+      }
+      if (currentWildsOnRank + 1 > 3 || currentWildsOnRank + 1 >= naturalsOfRank.length) {
+        showFeedback(
+          fr
+            ? `Trop de wilds sur les ${dropRank} (max 3 wilds, toujours moins que les naturelles).`
+            : `Too many wilds on ${dropRank}s (max 3 wilds, fewer than naturals).`
+        );
+        return;
+      }
+
+      soundFx.playMeld();
+      setWildPairings((prev) => ({ ...prev, [card.id]: dropRank }));
+      // If any cards of that rank are already selected, auto-select the placed wild too!
+      const rankAlreadySelected = naturalsOfRank.some((c) => selectedIds.includes(c.id));
+      if (rankAlreadySelected) {
+        setSelectedIds((prev) => (prev.includes(card.id) ? prev : [...prev, card.id]));
+      }
+      showFeedback(
+        fr
+          ? `${formatCardShort(card)} placé à côté de vos ${dropRank} (Impur) !`
+          : `Placed ${formatCardShort(card)} beside your ${dropRank}s (Impure)!`
+      );
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   };
 
   const pickupCheck = useMemo(() => {
@@ -227,52 +1316,80 @@ export default function App() {
 
   const meldAnalysis = useMemo(() => {
     if (!game || selectedCards.length === 0) return null;
-    return groupSelectionIntoMelds(selectedCards, game.teamMelds.team1, game.teamOpened.team1);
-  }, [game, selectedCards]);
+    return groupSelectionIntoMelds(
+      selectedCards,
+      game.teamMelds.team1,
+      humanHasOpened,
+      'new',
+      wildPairings
+    );
+  }, [game, selectedCards, wildPairings, humanHasOpened]);
 
-  // Human Draw 2 from Stock
+  // Human Draw 2 from Personal Deck
   const handleDrawTwo = () => {
     if (!game || !isHumanTurn || game.turnPhase !== 'DRAW') return;
     soundFx.playTap();
 
     const next = structuredClone(game) as GameState;
     const p = next.players[0];
+    const drawn = drawCardsForPlayer(next, 0, 2);
 
-    if (next.stock.length < 2 && next.discardPile.length > 1) {
-      const top = next.discardPile.pop()!;
-      const reshuffled = [...next.discardPile];
-      for (let i = reshuffled.length - 1; i > 0; i -= 1) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [reshuffled[i], reshuffled[j]] = [reshuffled[j], reshuffled[i]];
-      }
-      next.stock = [...next.stock, ...reshuffled];
-      next.discardPile = [top];
-    }
-
-    if (next.stock.length === 0) {
-      setGame(finalizeRound(next, p, 'Stock exhausted — Round scored!', 'Pioche épuisée — Manche calculée !'));
+    if (drawn.length === 0) {
+      setGame(
+        finalizeRound(
+          next,
+          null,
+          `Round ${next.roundNumber} ended because all 4 personal decks ran out with no discard pickup.`,
+          `Manche ${next.roundNumber} terminée : les 4 paquets personnels sont épuisés sans ramassage.`
+        )
+      );
       return;
     }
 
-    const drawn = next.stock.splice(0, Math.min(2, next.stock.length));
     if (p.inFoot) p.foot = sortCards([...p.foot, ...drawn], sortMode);
     else p.hand = sortCards([...p.hand, ...drawn], sortMode);
 
+    // Raise the 2 drawn cards in hand, then automatically place them back down after 5 seconds
+    const drawnIds = drawn.map((c) => c.id);
+    setJustDrawnIds(drawnIds);
+    if (justDrawnTimerRef.current) window.clearTimeout(justDrawnTimerRef.current);
+    justDrawnTimerRef.current = window.setTimeout(() => {
+      setJustDrawnIds([]);
+      justDrawnTimerRef.current = null;
+    }, 5000);
+
     next.turnPhase = 'PLAY';
-    next.lastActionText = `You drew ${drawn.length} cards.`;
-    next.lastActionTextFr = `Vous avez pigé ${drawn.length} cartes.`;
+    next.lastActionText = `You drew ${drawn.length} cards from your deck.`;
+    next.lastActionTextFr = `Vous avez pigé ${drawn.length} cartes de votre paquet.`;
+    setActiveHint(null);
     setGame(next);
   };
 
-  // Human Take Discard Pile
+  // Human Take Discard Pile (only permitted if all personal decks are depleted)
   const handleTakePile = () => {
-    if (!game || !isHumanTurn || game.turnPhase !== 'DRAW') return;
+    if (!game) return;
+    if (totalPersonalDeckCount(game) > 0) {
+      showRuleAlert(
+        fr ? 'Défausse non jouable' : 'Discard Pile Locked',
+        fr
+          ? "La défausse n'est jamais jouée tant que les paquets personnels ont encore des cartes."
+          : 'The discard pile is never played unless all personal decks have been depleted.'
+      );
+      return;
+    }
+    if (!isHumanTurn || game.turnPhase !== 'DRAW') return;
     const pCheck = canPickUpDiscardPile(game, game.players[0]);
     if (!pCheck.allowed) {
       if (pCheck.reason === 'blocked') showFeedback(fr ? 'Pile bloquée par un 3.' : 'Pile is blocked by a 3.');
       else if (pCheck.reason === 'need_pair') showFeedback(fr ? 'Il faut 2 cartes naturelles identiques.' : 'Need 2 matching natural cards in hand.');
-      else if (pCheck.reason === 'threshold') showFeedback(fr ? 'Seuil d’ouverture insuffisant pour prendre la pile.' : 'Not enough points to meet Opening Threshold.');
-      else showFeedback(fr ? 'Impossible de prendre cette carte.' : 'Cannot take this top card.');
+      else if (pCheck.reason === 'threshold') {
+        const req = getOpeningThreshold(game.teamScores.team1);
+        showFeedback(
+          fr
+            ? `Pour ouvrir avec la pile, il faut ${req}+ pts et 1 Pur + 1 Impur.`
+            : `To open with the pile, you need ${req}+ pts and 1 Pure + 1 Impure.`
+        );
+      } else showFeedback(fr ? 'Impossible de prendre cette carte.' : 'Cannot take this top card.');
       return;
     }
 
@@ -284,54 +1401,126 @@ export default function App() {
     next.discardPile = [];
     next.pileBlocked = false;
 
+    const humanWasOpen = hasPlayerOpened(next, p);
     const matchingIds = new Set(pCheck.matchingNaturals.map((c) => c.id));
+    const extraOpeningMelds = !humanWasOpen ? (pCheck.openingMelds ?? []) : [];
+    const extraOpeningIds = new Set(extraOpeningMelds.flatMap((m) => m.cards.map((c) => c.id)));
     const active = p.inFoot ? p.foot : p.hand;
     const usedNaturals = active.filter((c) => matchingIds.has(c.id));
-    const restActive = active.filter((c) => !matchingIds.has(c.id));
+    const restActive = active.filter((c) => !matchingIds.has(c.id) && !extraOpeningIds.has(c.id));
 
-    const existingMeld = next.teamMelds.team1.find((m) => m.rank === topCard.rank);
-    if (existingMeld && next.teamOpened.team1) {
-      existingMeld.cards.push(topCard, ...usedNaturals);
-    } else {
-      next.teamMelds.team1.push({
-        id: `meld_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        rank: topCard.rank,
-        cards: [topCard, ...usedNaturals],
-      });
-    }
+    placeOpeningMeldsOnTeamTable(next.teamMelds.team1, [
+      { rank: topCard.rank, cards: [topCard, ...usedNaturals] },
+      ...extraOpeningMelds,
+    ]);
 
     const restPile = pileCards.slice(0, -1);
     const updatedActive = sortCards([...restActive, ...restPile], sortMode);
     if (p.inFoot) p.foot = updatedActive;
     else p.hand = updatedActive;
 
-    // If team wasn't opened yet and the 3-card meld alone didn't meet threshold, auto-open if remaining cards + meld met it, or mark opened when they meld next
-    const threshold = getOpeningThreshold(next.teamScores.team1);
-    const meldPts = [topCard, ...usedNaturals].reduce((s, c) => s + getCardPoints(c), 0);
-    if (!next.teamOpened.team1 && meldPts >= threshold) {
+    if (!humanWasOpen) {
+      p.hasOpened = true;
       next.teamOpened.team1 = true;
-    } else if (!next.teamOpened.team1) {
-      // Mark opened once they took the pile legally (checked above) so they can lay down their remaining opening melds this turn
-      next.teamOpened.team1 = true;
+      appendTableAction(next, {
+        type: 'open',
+        playerName: p.name,
+        teamId: 'team1',
+        textEn: `${p.name} opened with the discard pile (${pileCards.length} cards)!`,
+        textFr: `${p.name} a ouvert avec la défausse (${pileCards.length} cartes) !`,
+      });
+    } else {
+      appendTableAction(next, {
+        type: 'pile',
+        playerName: p.name,
+        teamId: 'team1',
+        textEn: `${p.name} picked up the discard pile (${pileCards.length} cards) with ${topCard.rank}s`,
+        textFr: `${p.name} a ramassé la défausse (${pileCards.length} cartes) avec des ${topCard.rank}`,
+      });
     }
 
     next.turnPhase = 'PLAY';
-    next.lastActionText = `You picked up the discard pile (${pileCards.length} cards) and melded ${topCard.rank}s!`;
-    next.lastActionTextFr = `Vous avez pris la pile (${pileCards.length} cartes) et étalé des ${topCard.rank} !`;
+    if (!p.inFoot && p.hand.length === 0) {
+      p.inFoot = true;
+      appendTableAction(next, {
+        type: 'foot',
+        playerName: 'You',
+        teamId: 'team1',
+        textEn: `You picked up your 11-card Foot and keep playing!`,
+        textFr: `Vous avez ramassé votre Pied de 11 cartes et continuez à jouer !`,
+      });
+      soundFx.playCanasta();
+      showFeedback(
+        fr
+          ? 'Main vidée ! Vous prenez votre Pied et continuez votre tour !'
+          : 'Hand empty! Picked up your Foot — continue playing!'
+      );
+      next.lastActionText = `You took the pile, emptied your Hand, and picked up your Foot!`;
+      next.lastActionTextFr = `Pile prise et Main vidée — vous continuez avec votre Pied !`;
+    } else {
+      next.lastActionText = `You picked up the discard pile (${pileCards.length} cards) and melded ${topCard.rank}s!`;
+      next.lastActionTextFr = `Vous avez pris la pile (${pileCards.length} cartes) et étalé des ${topCard.rank} !`;
+    }
     setSelectedIds([]);
     setMeldTab('team1');
     setGame(next);
   };
 
-  // Human Meld Selected Cards
-  const handleMeldSelected = () => {
+  // Human Meld Selected Cards (supports choosing between New Meld vs Extending Completed Canasta + explicit dragged wild placements)
+  const executeHumanMeld = (
+    completedRankMode: 'ask' | 'new' | 'extend',
+    overridePartnerApproved = false,
+    overrideCardIds?: string[],
+    overrideWildAssignments?: Record<string, Rank>
+  ) => {
     if (!game || !isHumanTurn || game.turnPhase !== 'PLAY') return;
-    if (selectedCards.length === 0) return;
+    const effectiveIds = overrideCardIds ?? selectedIds;
+    const effectiveSet = new Set(effectiveIds);
+    const effectiveCards = humanActiveCards.filter((c) => effectiveSet.has(c.id));
+    if (effectiveCards.length === 0) return;
 
-    const analysis = groupSelectionIntoMelds(selectedCards, game.teamMelds.team1, game.teamOpened.team1);
+    const effectiveAssignments = overrideWildAssignments ?? wildPairings;
+
+    const analysis = groupSelectionIntoMelds(
+      effectiveCards,
+      game.teamMelds.team1,
+      humanHasOpened,
+      completedRankMode,
+      effectiveAssignments
+    );
     if (!analysis.valid) {
+      if (analysis.errorKey === 'choose_completed_rank_mode' && analysis.ambiguousRanks?.length) {
+        setPendingMeldChoiceRanks(analysis.ambiguousRanks);
+        return;
+      }
       if (analysis.errorKey === 'threes') {
-        showFeedback(fr ? "Les 3 ne peuvent pas être étalés (défaussez-les)." : "3s cannot be melded (discard them to block the pile).");
+        showRuleAlert(
+          fr ? 'Action interdite' : 'Not Allowed',
+          fr
+            ? 'Les 3 ne peuvent pas être étalés (défaussez-les).'
+            : '3s cannot be melded (discard them instead).'
+        );
+      } else if (analysis.errorKey === 'pure_no_wild') {
+        showRuleAlert(
+          fr ? 'Action interdite' : 'Not Allowed',
+          fr
+            ? "Un wild ne peut jamais être placé sur un jeu Pur ou une Canasta Pure (7 cartes naturelles seulement)."
+            : 'A wild card can never be placed on a Pure meld or Pure Canasta (7 natural cards only).'
+        );
+      } else if (analysis.errorKey === 'impure_complete_no_wild') {
+        showRuleAlert(
+          fr ? 'Action interdite' : 'Not Allowed',
+          fr
+            ? 'Un wild ne peut jamais être placé sur une Canasta déjà complétée (7+).'
+            : 'A wild card can never be placed on an already completed Canasta (7+).'
+        );
+      } else if (analysis.errorKey === 'need_pure_and_impure_open') {
+        const req = getOpeningThreshold(game.teamScores.team1);
+        showFeedback(
+          fr
+            ? `Pour descendre, incluez au moins 1 étalement Pur + 1 Impur (${req}+ pts), même si votre partenaire a ouvert.`
+            : `To open, include at least 1 Pure meld + 1 Impure meld (${req}+ pts), even if your teammate already opened.`
+        );
       } else if (analysis.errorKey === 'too_many_wilds') {
         showFeedback(fr ? "Trop de jokers/2 (max 3 wilds, moins que les naturelles)." : "Too many wilds (max 3 wilds, always fewer than naturals).");
       } else {
@@ -340,11 +1529,13 @@ export default function App() {
       return;
     }
 
+    setPendingMeldChoiceRanks(null);
+
     const threshold = getOpeningThreshold(game.teamScores.team1);
-    if (!game.teamOpened.team1 && analysis.totalPoints < threshold) {
+    if (!humanHasOpened && analysis.totalPoints < threshold) {
       showFeedback(
         fr
-          ? `Seuil requis : ${threshold} pts (vous avez ${analysis.totalPoints} pts sélectionnés).`
+          ? `Seuil requis pour ouvrir : ${threshold} pts (${analysis.totalPoints} pts sélectionnés).`
           : `Need ${threshold} pts to open (${analysis.totalPoints} pts selected). Select more cards.`
       );
       return;
@@ -353,112 +1544,423 @@ export default function App() {
     const next = structuredClone(game) as GameState;
     const p = next.players[0];
     const active = p.inFoot ? p.foot : p.hand;
-    const selectedSet = new Set(selectedIds);
+    const selectedSet = effectiveSet;
     const remainingCount = active.length - selectedSet.size;
+    const beforeCounts = getTeamCanastaCounts(next.teamMelds.team1);
+    const wasPlayerOpenedBefore = hasPlayerOpened(next, p);
 
     // Apply melds temporarily to check Canasta completion if emptying Foot
-    for (const nm of analysis.newMelds) {
-      next.teamMelds.team1.push({
-        id: `meld_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        rank: nm.rank,
-        cards: nm.cards,
-      });
+    if (!wasPlayerOpenedBefore) {
+      placeOpeningMeldsOnTeamTable(next.teamMelds.team1, analysis.newMelds);
+    } else {
+      for (const nm of analysis.newMelds) {
+        next.teamMelds.team1.push({
+          id: `meld_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          rank: nm.rank,
+          cards: nm.cards,
+        });
+      }
     }
     for (const ext of analysis.extensions) {
       const target = next.teamMelds.team1.find((m) => m.id === ext.meldId);
       if (target) target.cards.push(...ext.cards);
     }
 
-    if (p.inFoot && remainingCount === 0 && !canTeamGoOut(next.teamMelds.team1)) {
-      showFeedback(
-        fr
-          ? 'Il vous faut au moins 1 Pure + 1 Impure Canasta pour vider votre Pied !'
-          : 'You need at least 1 Pure + 1 Impure Canasta to empty your Foot!'
-      );
-      return;
+    // Verify Foot last-card rule as cards are placed:
+    // A player can NEVER discard their last card in Foot to end the round.
+    // If placing these cards leaves 1 card that CANNOT legally be placed on a table meld to finish,
+    // immediately keep/return those cards back in the player's hand so they can rethink & end their turn properly.
+    if (p.inFoot && remainingCount === 1) {
+      const lastCard = active.find((c) => !selectedSet.has(c.id));
+      if (
+        lastCard &&
+        (humanGoOutApproved === false ||
+          !canLastFootCardLegallyFinish(lastCard, next.teamMelds.team1))
+      ) {
+        const lastLabel = formatCardShort(lastCard);
+        const returnedLabels = effectiveCards.map(formatCardShort).join(', ');
+        setSelectedIds([]);
+        setImpureBuilderOpen(false);
+        setPendingMeldChoiceRanks(null);
+        showRuleAlert(
+          fr ? 'Impossible de finir — Cartes remises en main' : 'Cannot Finish — Cards Returned to Hand',
+          humanGoOutApproved === false
+            ? fr
+              ? `Votre partenaire a demandé de ne pas terminer ce tour et vous ne pouvez jamais défausser votre dernière carte (${lastLabel}). ${returnedLabels} remis en main pour défausser validement.`
+              : `Your teammate asked not to end the round this turn, and you can never discard your last card (${lastLabel}). ${returnedLabels} returned to your hand so you can end your turn properly.`
+            : !canTeamGoOut(next.teamMelds.team1)
+              ? fr
+                ? `Il vous faut 3 Pure + 3 Impure Canastas pour finir et vous ne pouvez jamais défausser votre dernière carte (${lastLabel}). ${returnedLabels} remis en main pour ajuster votre jeu et défausser validement.`
+                : `You need 3 Pure + 3 Impure Canastas to finish, and you can never discard your last card (${lastLabel}). ${returnedLabels} returned to your hand so you can adjust your play and discard properly.`
+              : fr
+                ? `Votre dernière carte (${lastLabel}) ne peut être placée sur aucune Canasta et ne peut jamais être défaussée pour terminer la manche. ${returnedLabels} remis en main pour analyser votre erreur et bien finir votre tour.`
+                : `Your last card (${lastLabel}) cannot be placed on any Canasta on the table, and you can never discard your last card to end a round. ${returnedLabels} returned to your hand so you can analyze your mistake and end your turn correctly.`
+        );
+        return;
+      }
+    }
+
+    if (p.inFoot && remainingCount === 0) {
+      if (!canTeamGoOut(next.teamMelds.team1)) {
+        showRuleAlert(
+          fr ? 'Impossible de terminer' : 'Cannot Finish Yet',
+          fr
+            ? 'Il vous faut au moins 3 Pure + 3 Impure Canastas pour vider votre Pied et terminer la manche !'
+            : 'You need at least 3 Pure + 3 Impure Canastas to finish the round!'
+        );
+        return;
+      }
+
+      const approved = overridePartnerApproved || humanGoOutApproved === true;
+      if (!approved) {
+        if (humanGoOutApproved === false) {
+          showRuleAlert(
+            fr ? 'Partenaire a dit Non' : 'Partner Said No',
+            fr
+              ? 'Votre partenaire a demandé de ne pas terminer la manche à ce tour. Gardez au moins une carte.'
+              : 'Your teammate asked not to end the round this turn. Keep at least 1 card and continue playing.'
+          );
+          return;
+        }
+        handleAskPartnerToFinish({
+          kind: 'meld',
+          mode: completedRankMode === 'extend' ? 'extend' : 'new',
+        });
+        return;
+      }
+    }
+
+    const willPickUpFootNow = !p.inFoot && remainingCount === 0;
+    if (willPickUpFootNow) {
+      // Picking up the hidden 11-card Foot commits prior Hand melds so you cannot peek & undo
+      setTurnMeldHistory([]);
+    } else {
+      // Save pre-meld snapshot for sequential Turn Undo (available until player discards)
+      setTurnMeldHistory((prev) => [...prev, structuredClone(game) as GameState]);
     }
 
     const updatedActive = active.filter((c) => !selectedSet.has(c.id));
     if (p.inFoot) p.foot = updatedActive;
     else p.hand = updatedActive;
 
+    p.hasOpened = true;
     next.teamOpened.team1 = true;
 
-    const madeCanasta = next.teamMelds.team1.some((m) => m.cards.length >= 7) &&
-      (analysis.newMelds.some((nm) => nm.cards.length >= 7) ||
-        analysis.extensions.some((ext) => {
-          const m = next.teamMelds.team1.find((x) => x.id === ext.meldId);
-          return m && m.cards.length >= 7;
-        }));
+    const afterCounts = getTeamCanastaCounts(next.teamMelds.team1);
+    if (!wasPlayerOpenedBefore) {
+      appendTableAction(next, {
+        type: 'open',
+        playerName: p.name,
+        teamId: 'team1',
+        textEn: `${p.name} opened (${analysis.totalPoints} pts)!`,
+        textFr: `${p.name} a ouvert (${analysis.totalPoints} pts) !`,
+      });
+    }
+    if (afterCounts.pure > beforeCounts.pure) {
+      const diff = afterCounts.pure - beforeCounts.pure;
+      appendTableAction(next, {
+        type: 'pure',
+        playerName: 'You',
+        teamId: 'team1',
+        textEn: `You completed ${diff > 1 ? `${diff} Pure Canastas` : 'a Pure Canasta (+500)'}!`,
+        textFr: `Vous avez complété ${diff > 1 ? `${diff} Canastas Pures` : 'une Canasta Pure (+500)'} !`,
+      });
+    }
+    if (afterCounts.impure > beforeCounts.impure) {
+      const diff = afterCounts.impure - beforeCounts.impure;
+      appendTableAction(next, {
+        type: 'impure',
+        playerName: 'You',
+        teamId: 'team1',
+        textEn: `You completed ${diff > 1 ? `${diff} Impure Canastas` : 'an Impure Canasta (+300)'}!`,
+        textFr: `Vous avez complété ${diff > 1 ? `${diff} Canastas Impures` : 'une Canasta Impure (+300)'} !`,
+      });
+    }
+
+    const madeCanasta =
+      afterCounts.pure > beforeCounts.pure || afterCounts.impure > beforeCounts.impure;
 
     if (madeCanasta) soundFx.playCanasta();
     else soundFx.playMeld();
 
-    // Check Hand -> Foot transition
+    // Check Hand -> Foot transition (melded all cards -> pick up Foot and continue playing)
     if (!p.inFoot && p.hand.length === 0) {
       p.inFoot = true;
-      p.bonusEarned = true;
+      appendTableAction(next, {
+        type: 'foot',
+        playerName: 'You',
+        teamId: 'team1',
+        textEn: `You picked up your 11-card Foot and keep playing!`,
+        textFr: `Vous avez ramassé votre Pied de 11 cartes et continuez à jouer !`,
+      });
       soundFx.playCanasta();
-      next.lastActionText = `You melded ${selectedCards.length} cards and picked up your Foot (+100 Bonus)!`;
-      next.lastActionTextFr = `Étalement réussi ! Vous ramassez votre Pied (+100 Bonus) !`;
-      showFeedback(fr ? 'Main vidée ! Vous jouez maintenant avec votre Pied (+100) !' : 'Hand empty! Picked up your Foot (+100 Bonus)!');
+      next.lastActionText = `You melded ${selectedCards.length} cards and picked up your Foot — continue playing!`;
+      next.lastActionTextFr = `Étalement réussi ! Vous ramassez votre Pied et continuez à jouer !`;
+      showFeedback(
+        fr
+          ? 'Main vidée ! Vous prenez votre Pied et continuez votre tour !'
+          : 'Hand empty! Picked up your Foot — continue playing!'
+      );
       setSelectedIds([]);
+      clearJustDrawn();
       setMeldTab('team1');
       setGame(next);
       return;
     }
 
-    // Check Sortie (Foot emptied legally)
+    // Check Sortie (Foot emptied legally to 0 cards after teammate said Yes)
     if (p.inFoot && p.foot.length === 0) {
+      const cardList = effectiveCards.map(formatCardShort).join(' ');
       setSelectedIds([]);
+      clearJustDrawn();
+      setPartnerAskModal(null);
       setGame(
         finalizeRound(
           next,
           p,
-          'You melded your last cards and went out (Sortie)!',
-          'Vous avez étalé vos dernières cartes — SORTIE !'
+          `${p.name} finished Round ${next.roundNumber} by melding ${cardList} (0 cards left in Foot)!`,
+          `${p.name} a terminé la manche ${next.roundNumber} en étalant ${cardList} (0 carte dans le Pied) !`
         )
       );
       return;
     }
 
-    next.lastActionText = `You melded ${selectedCards.length} cards (${analysis.totalPoints} pts).`;
-    next.lastActionTextFr = `Vous avez étalé ${selectedCards.length} cartes (${analysis.totalPoints} pts).`;
+    // Remove melded cards from any in-hand wild pairings
+    setWildPairings((prev) => {
+      const cleaned = { ...prev };
+      for (const id of selectedSet) delete cleaned[id];
+      return cleaned;
+    });
+
+    next.lastActionText = `You melded ${effectiveCards.length} cards (${analysis.totalPoints} pts).`;
+    next.lastActionTextFr = `Vous avez étalé ${effectiveCards.length} cartes (${analysis.totalPoints} pts).`;
     setSelectedIds([]);
+    clearJustDrawn();
+    setActiveHint(null);
+    setImpureBuilderOpen(false);
     setMeldTab('team1');
     setGame(next);
   };
 
-  // Human Extend Existing Meld by Tapping the Meld Card
-  const handleExtendMeld = (meldId: string) => {
+  const handleMeldSelected = () => {
     if (!game || !isHumanTurn || game.turnPhase !== 'PLAY') return;
-    if (!game.teamOpened.team1 || selectedCards.length === 0) return;
+    if (selectedCards.length === 0) return;
+
+    const selectedNaturals = selectedCards.filter((c) => !isWildCard(c) && !isThreeCard(c));
+    const selectedWilds = selectedCards.filter(isWildCard);
+    const naturalRanksSet = new Set(selectedNaturals.map((c) => c.rank));
+
+    // Check if any selected wild card has NOT yet been dragged beside one of the selected natural ranks
+    const hasUnplacedWild = selectedWilds.some((w) => {
+      const pairedRank = wildPairings[w.id];
+      return !pairedRank || !naturalRanksSet.has(pairedRank);
+    });
+
+    // Also allow opening the drag-beside builder if THIS player hasn't opened yet, selected natural groups (2+ ranks), and holds wilds in hand
+    const openingNeedsWildPlacement =
+      !humanHasOpened &&
+      naturalRanksSet.size >= 2 &&
+      humanWildCardsInHand.length > 0 &&
+      (selectedWilds.length === 0 || hasUnplacedWild);
+
+    // Or if player selected 2+ natural cards of a rank (e.g. a pair) with a wild in hand to build a new Impure meld (2+ naturals + wild)
+    const pairNeedsWildDrag =
+      humanHasOpened &&
+      selectedNaturals.length >= 2 &&
+      selectedWilds.length === 0 &&
+      humanWildCardsInHand.length > 0 &&
+      !selectedCards.some(isThreeCard) &&
+      Array.from(naturalRanksSet).some(
+        (r) => selectedNaturals.filter((c) => c.rank === r).length === 2
+      );
+
+    // Or if player is creating a new Impure meld (selected wilds not yet dragged beside a natural rank)
+    const creatingImpureNeedsDrag =
+      selectedNaturals.length >= 2 &&
+      selectedWilds.length > 0 &&
+      hasUnplacedWild &&
+      !selectedCards.some(isThreeCard);
+
+    if (openingNeedsWildPlacement || pairNeedsWildDrag || creatingImpureNeedsDrag) {
+      soundFx.playTap();
+      setImpureBuilderOpen(true);
+      return;
+    }
+
+    executeHumanMeld('ask');
+  };
+
+  const handleConfirmImpureBuilder = (
+    finalCardIds: string[],
+    builderWildAssignments: Record<string, Rank>
+  ) => {
+    setSelectedIds(finalCardIds);
+    setWildPairings((prev) => ({ ...prev, ...builderWildAssignments }));
+    setImpureBuilderOpen(false);
+    executeHumanMeld('ask', false, finalCardIds, builderWildAssignments);
+  };
+
+  // Human Extend Existing Meld by Tapping the Meld Card
+  const handleExtendMeld = (meldId: string, overridePartnerApproved = false) => {
+    if (!game || !isHumanTurn || game.turnPhase !== 'PLAY') return;
+    if (selectedCards.length === 0) return;
+    if (!humanHasOpened) {
+      const req = getOpeningThreshold(game.teamScores.team1);
+      showRuleAlert(
+        fr ? 'Ouverture personnelle requise' : 'Personal Opening Required',
+        fr
+          ? `Même si votre partenaire a déjà ouvert, vous devez d'abord ouvrir avec ${req}+ pts (min. 1 Pur + 1 Impur) avant d'ajouter des cartes sur la table.`
+          : `Even though your teammate already opened, you must open individually with ${req}+ pts (at least 1 Pure + 1 Impure) before adding cards to table melds.`
+      );
+      return;
+    }
 
     const targetMeld = game.teamMelds.team1.find((m) => m.id === meldId);
-    if (!targetMeld || !canAddCardsToMeld(selectedCards, targetMeld)) return;
+    if (!targetMeld) return;
+
+    const blockReason = getExtendMeldBlockReason(selectedCards, targetMeld);
+    if (blockReason) {
+      if (blockReason === 'threes') {
+        showRuleAlert(
+          fr ? 'Action interdite' : 'Not Allowed',
+          fr ? 'Les 3 ne peuvent pas être ajoutés à un étalement.' : '3s cannot be added to a meld.'
+        );
+      } else if (blockReason === 'pure_no_wild') {
+        showRuleAlert(
+          fr ? 'Action interdite' : 'Not Allowed',
+          fr
+            ? "Un wild ne peut jamais être placé sur un jeu Pur ou une Canasta Pure (7 cartes naturelles seulement)."
+            : 'A wild card can never be placed on a Pure meld or Pure Canasta (7 natural cards only).'
+        );
+      } else if (blockReason === 'impure_complete_no_wild') {
+        showRuleAlert(
+          fr ? 'Action interdite' : 'Not Allowed',
+          fr
+            ? 'Un wild ne peut jamais être placé sur une Canasta déjà complétée (7+).'
+            : 'A wild card can never be placed on an already completed Canasta (7+).'
+        );
+      } else if (blockReason === 'max_wilds') {
+        showRuleAlert(
+          fr ? 'Action interdite' : 'Not Allowed',
+          fr ? 'Maximum 3 wilds par étalement impur.' : 'Maximum 3 wild cards per impure meld.'
+        );
+      } else if (blockReason === 'need_more_naturals') {
+        showRuleAlert(
+          fr ? 'Action interdite' : 'Not Allowed',
+          fr
+            ? `Placez un autre ${targetMeld.rank} naturel avant d'ajouter un wild (max 4 ${targetMeld.rank} + 3 wilds).`
+            : `Place another natural ${targetMeld.rank} before adding another wild (wilds < naturals, up to 4 + 3).`
+        );
+      } else {
+        showFeedback(
+          fr
+            ? `Seuls des ${targetMeld.rank} ou des wilds compatibles peuvent aller ici.`
+            : `Only ${targetMeld.rank}s or compatible wilds can be added to this meld.`
+        );
+      }
+      return;
+    }
 
     const next = structuredClone(game) as GameState;
     const p = next.players[0];
     const active = p.inFoot ? p.foot : p.hand;
     const selectedSet = new Set(selectedIds);
     const remainingCount = active.length - selectedSet.size;
+    const beforeCounts = getTeamCanastaCounts(next.teamMelds.team1);
 
     const nextTarget = next.teamMelds.team1.find((m) => m.id === meldId)!;
     const wasBelowSeven = nextTarget.cards.length < 7;
     nextTarget.cards.push(...selectedCards);
 
-    if (p.inFoot && remainingCount === 0 && !canTeamGoOut(next.teamMelds.team1)) {
-      showFeedback(
-        fr
-          ? 'Il vous faut 1 Pure + 1 Impure Canasta avant de vider votre Pied !'
-          : 'Need 1 Pure + 1 Impure Canasta before emptying your Foot!'
-      );
-      return;
+    // Verify Foot last-card rule as cards are added to a table meld:
+    // If adding these cards leaves 1 card that CANNOT legally be placed to finish the round,
+    // keep/return the cards to the player's hand so they can analyze the mistake and end their turn properly.
+    if (p.inFoot && remainingCount === 1) {
+      const lastCard = active.find((c) => !selectedSet.has(c.id));
+      if (
+        lastCard &&
+        (humanGoOutApproved === false ||
+          !canLastFootCardLegallyFinish(lastCard, next.teamMelds.team1))
+      ) {
+        const lastLabel = formatCardShort(lastCard);
+        const returnedLabels = selectedCards.map(formatCardShort).join(', ');
+        setSelectedIds([]);
+        showRuleAlert(
+          fr ? 'Impossible de finir — Cartes remises en main' : 'Cannot Finish — Cards Returned to Hand',
+          humanGoOutApproved === false
+            ? fr
+              ? `Votre partenaire a demandé de ne pas terminer ce tour et vous ne pouvez jamais défausser votre dernière carte (${lastLabel}). ${returnedLabels} remis en main pour défausser validement.`
+              : `Your teammate asked not to end the round this turn, and you can never discard your last card (${lastLabel}). ${returnedLabels} returned to your hand so you can end your turn properly.`
+            : !canTeamGoOut(next.teamMelds.team1)
+              ? fr
+                ? `Il vous faut 3 Pure + 3 Impure Canastas pour finir et vous ne pouvez jamais défausser votre dernière carte (${lastLabel}). ${returnedLabels} remis en main pour ajuster votre jeu et défausser validement.`
+                : `You need 3 Pure + 3 Impure Canastas to finish, and you can never discard your last card (${lastLabel}). ${returnedLabels} returned to your hand so you can adjust your play and discard properly.`
+              : fr
+                ? `Votre dernière carte (${lastLabel}) ne peut être placée sur aucune Canasta et ne peut jamais être défaussée pour terminer la manche. ${returnedLabels} remis en main pour analyser votre erreur et bien finir votre tour.`
+                : `Your last card (${lastLabel}) cannot be placed on any Canasta on the table, and you can never discard your last card to end a round. ${returnedLabels} returned to your hand so you can analyze your mistake and end your turn correctly.`
+        );
+        return;
+      }
+    }
+
+    if (p.inFoot && remainingCount === 0) {
+      if (!canTeamGoOut(next.teamMelds.team1)) {
+        showRuleAlert(
+          fr ? 'Impossible de terminer' : 'Cannot Finish Yet',
+          fr
+            ? 'Il vous faut 3 Pure + 3 Impure Canastas avant de vider votre Pied !'
+            : 'Need 3 Pure + 3 Impure Canastas before emptying your Foot!'
+        );
+        return;
+      }
+
+      const approved = overridePartnerApproved || humanGoOutApproved === true;
+      if (!approved) {
+        if (humanGoOutApproved === false) {
+          showRuleAlert(
+            fr ? 'Partenaire a dit Non' : 'Partner Said No',
+            fr
+              ? 'Votre partenaire a demandé de ne pas terminer la manche à ce tour. Gardez au moins une carte.'
+              : 'Your teammate asked not to end the round this turn. Keep at least 1 card and continue playing.'
+          );
+          return;
+        }
+        handleAskPartnerToFinish({ kind: 'extend', meldId });
+        return;
+      }
+    }
+
+    const willPickUpFootNow = !p.inFoot && remainingCount === 0;
+    if (willPickUpFootNow) {
+      // Picking up the hidden 11-card Foot commits prior Hand melds so you cannot peek & undo
+      setTurnMeldHistory([]);
+    } else {
+      // Save pre-meld snapshot for sequential Turn Undo (available until player discards)
+      setTurnMeldHistory((prev) => [...prev, structuredClone(game) as GameState]);
     }
 
     const updatedActive = active.filter((c) => !selectedSet.has(c.id));
     if (p.inFoot) p.foot = updatedActive;
     else p.hand = updatedActive;
+
+    const afterCounts = getTeamCanastaCounts(next.teamMelds.team1);
+    if (afterCounts.pure > beforeCounts.pure) {
+      appendTableAction(next, {
+        type: 'pure',
+        playerName: 'You',
+        teamId: 'team1',
+        textEn: `You completed a Pure Canasta of ${targetMeld.rank}s (+500)!`,
+        textFr: `Vous avez complété une Canasta Pure de ${targetMeld.rank} (+500) !`,
+      });
+    } else if (afterCounts.impure > beforeCounts.impure) {
+      appendTableAction(next, {
+        type: 'impure',
+        playerName: 'You',
+        teamId: 'team1',
+        textEn: `You completed an Impure Canasta of ${targetMeld.rank}s (+300)!`,
+        textFr: `Vous avez complété une Canasta Impure de ${targetMeld.rank} (+300) !`,
+      });
+    }
 
     if (wasBelowSeven && nextTarget.cards.length >= 7) {
       soundFx.playCanasta();
@@ -468,29 +1970,52 @@ export default function App() {
 
     if (!p.inFoot && p.hand.length === 0) {
       p.inFoot = true;
-      p.bonusEarned = true;
+      appendTableAction(next, {
+        type: 'foot',
+        playerName: 'You',
+        teamId: 'team1',
+        textEn: `You picked up your 11-card Foot and keep playing!`,
+        textFr: `Vous avez ramassé votre Pied de 11 cartes et continuez à jouer !`,
+      });
       soundFx.playCanasta();
-      showFeedback(fr ? 'Main vidée ! Vous prenez votre Pied (+100) !' : 'Hand empty! Picked up your Foot (+100 Bonus)!');
-      next.lastActionText = `Added to ${targetMeld.rank}s and picked up your Foot (+100)!`;
-      next.lastActionTextFr = `Ajouté aux ${targetMeld.rank} et ramassé votre Pied (+100) !`;
+      showFeedback(
+        fr
+          ? 'Main vidée ! Vous prenez votre Pied et continuez votre tour !'
+          : 'Hand empty! Picked up your Foot — continue playing!'
+      );
+      next.lastActionText = `Added to ${targetMeld.rank}s and picked up your Foot — continue playing!`;
+      next.lastActionTextFr = `Ajouté aux ${targetMeld.rank} et ramassé votre Pied — continuez à jouer !`;
       setSelectedIds([]);
+      clearJustDrawn();
       setGame(next);
       return;
     }
 
     if (p.inFoot && p.foot.length === 0) {
+      const cardList = selectedCards.map(formatCardShort).join(' ');
       setSelectedIds([]);
-      setGame(finalizeRound(next, p, 'You completed your Foot — Sortie!', 'Pied vidé — SORTIE !'));
+      clearJustDrawn();
+      setPartnerAskModal(null);
+      setGame(
+        finalizeRound(
+          next,
+          p,
+          `${p.name} finished Round ${next.roundNumber} by adding ${cardList} to ${targetMeld.rank}s (0 cards left in Foot)!`,
+          `${p.name} a terminé la manche ${next.roundNumber} en ajoutant ${cardList} aux ${targetMeld.rank} (0 carte dans le Pied) !`
+        )
+      );
       return;
     }
 
     next.lastActionText = `Added ${selectedCards.length} card(s) to ${targetMeld.rank}s.`;
     next.lastActionTextFr = `Ajouté ${selectedCards.length} carte(s) aux ${targetMeld.rank}.`;
     setSelectedIds([]);
+    clearJustDrawn();
+    setActiveHint(null);
     setGame(next);
   };
 
-  // Human Discard 1 Card
+  // Human Discard 1 Card (Batch 3 Rule: NEVER discard last card in Foot to end the round)
   const handleDiscardSelected = () => {
     if (!game || !isHumanTurn || game.turnPhase !== 'PLAY') return;
     if (selectedCards.length !== 1) {
@@ -504,11 +2029,25 @@ export default function App() {
     const active = p.inFoot ? p.foot : p.hand;
     const remaining = active.filter((c) => c.id !== card.id);
 
-    if (p.inFoot && remaining.length === 0 && !canTeamGoOut(next.teamMelds.team1)) {
-      showFeedback(
+    if (p.inFoot && remaining.length === 0) {
+      if (turnMeldHistory.length > 0) {
+        const restored = turnMeldHistory[turnMeldHistory.length - 1];
+        setTurnMeldHistory((prev) => prev.slice(0, -1));
+        setSelectedIds([]);
+        setGame(restored);
+        showRuleAlert(
+          fr ? 'Défausse interdite — Cartes remises en main' : 'Discard Not Allowed — Cards Returned',
+          fr
+            ? 'Vous ne pouvez jamais défausser votre dernière carte pour terminer la manche. Vos dernières cartes placées ont été remises en main pour ajuster votre jeu et défausser validement.'
+            : 'You can never place your last card in the discard pile to end a round. Your last placed cards were returned to your hand so you can analyze your mistake and end your turn correctly.'
+        );
+        return;
+      }
+      showRuleAlert(
+        fr ? 'Action interdite' : 'Not Allowed',
         fr
-          ? 'Impossible de sortir : votre équipe doit avoir 1 Pure + 1 Impure Canasta.'
-          : 'Cannot go out yet: team needs 1 Pure + 1 Impure Canasta.'
+          ? 'Vous ne pouvez jamais défausser votre dernière carte pour terminer la manche. Vous devez finir en étalant toutes vos cartes (0 carte restante).'
+          : 'You can never place your last card in the discard pile to end a round. You must finish by melding your final card(s) with 0 cards left.'
       );
       return;
     }
@@ -518,35 +2057,119 @@ export default function App() {
     else p.hand = remaining;
 
     next.discardPile.push(card);
+    next.lastDiscardedBy = p.name;
     next.pileBlocked = isThreeCard(card);
 
     if (!p.inFoot && p.hand.length === 0) {
       p.inFoot = true;
-      p.bonusEarned = true;
+      appendTableAction(next, {
+        type: 'foot',
+        playerName: p.name,
+        teamId: 'team1',
+        textEn: `${p.name} discarded the last Hand card and picked up ${getPronouns(resolvePlayerGender(p)).pos} 11-card Foot for next turn!`,
+        textFr: `${p.name} a défaussé sa dernière carte et pris son Pied de 11 cartes pour le prochain tour !`,
+      });
       soundFx.playCanasta();
-      showFeedback(fr ? 'Dernière carte défaussée — vous ramassez votre Pied (+100) !' : 'Discarded last Hand card — picked up your Foot (+100)!');
-    } else if (p.inFoot && p.foot.length === 0) {
-      setSelectedIds([]);
-      soundFx.playCanasta();
-      setGame(finalizeRound(next, p, `You discarded ${card.rank} and went out (Sortie)!`, `Vous avez défaussé ${card.rank} — SORTIE !`));
-      return;
+      showFeedback(
+        fr
+          ? 'Dernière carte défaussée — Pied ramassé, jouable au prochain tour !'
+          : 'Discarded last Hand card — Foot picked up for your next turn!'
+      );
     }
 
+    const cardLabel = formatCardShort(card);
     next.currentPlayerIndex = 1;
     next.turnPhase = 'DRAW';
-    next.lastActionText = `You discarded ${card.rank}.`;
-    next.lastActionTextFr = `Vous avez défaussé ${card.rank}.`;
+    next.lastActionText = `You discarded ${cardLabel}.`;
+    next.lastActionTextFr = `Vous avez défaussé ${cardLabel}.`;
     setSelectedIds([]);
+    setTurnMeldHistory([]); // Cards committed by discard — no undo available
+    clearJustDrawn();
+    setActiveHint(null);
     setGame(next);
+  };
+
+  // Fallback when human has 1 unmeldable card left in Foot (cannot discard last card to end round, cannot end with a card in hand)
+  const handleKeepLastFootCardPass = () => {
+    if (!game || !isHumanTurn || game.turnPhase !== 'PLAY') return;
+    if (!humanPlayer?.inFoot || humanActiveCards.length !== 1) return;
+    soundFx.playTap();
+    const next = structuredClone(game) as GameState;
+    next.currentPlayerIndex = 1;
+    next.turnPhase = 'DRAW';
+    next.lastActionText = `You kept your last Foot card and ended your turn.`;
+    next.lastActionTextFr = `Vous avez gardé votre dernière carte du Pied et passé votre tour.`;
+    setSelectedIds([]);
+    clearJustDrawn();
+    setActiveHint(null);
+    setGame(next);
+  };
+
+  const handleRequestHint = () => {
+    if (!game || !isHumanTurn) return;
+    soundFx.playTap();
+    if (activeHint) {
+      setActiveHint(null);
+      return;
+    }
+    const hint = computeStrategicHint(game, 0);
+    setActiveHint(hint);
+    if (hint.targetMeldId) {
+      setMeldTab('team1');
+    }
+  };
+
+  const handleSelectHintCards = () => {
+    if (!activeHint || activeHint.cardIds.length === 0) return;
+    soundFx.playTap();
+    setSelectedIds(activeHint.cardIds);
+    if (activeHint.targetMeldId) {
+      setMeldTab('team1');
+    }
   };
 
   const handleNextRound = () => {
     if (!game) return;
     soundFx.playMeld();
     setSelectedIds([]);
-    setMeldTab('team1');
+    clearJustDrawn();
+    setTableViewOpen(false);
+    setBotPaused(false);
+    setRuleAlert(null);
+    setHumanGoOutApproved(null);
+    setActiveHint(null);
+    setWildPairings({});
+    setImpureBuilderOpen(false);
+    setPartnerAskModal(null);
+    setMeldTab('both');
+    setRoundStatsModalOpen(false);
+    setStatusStripCollapsed(false);
     const nextRoundNum = game.roundNumber + 1;
-    setGame(createInitialRoundState(nextRoundNum, game.teamScores, game.roundHistory, nextRoundNum - 1));
+    const botNames: [string, string, string] = [
+      game.players[1].name,
+      game.players[2].name,
+      game.players[3].name,
+    ];
+    const currentHuman = game.players[0];
+    const preservedHumanSetup: HumanPlayerSetup = {
+      name: currentHuman?.name || humanSetup.name,
+      gender: currentHuman?.gender ?? humanSetup.gender,
+      avatarId: currentHuman?.avatarId ?? humanSetup.avatarId,
+      customAvatarDataUrl: currentHuman?.customAvatarDataUrl ?? humanSetup.customAvatarDataUrl,
+    };
+    setGame(
+      createInitialRoundState(
+        nextRoundNum,
+        game.teamScores,
+        game.roundHistory,
+        nextRoundNum - 1,
+        botNames,
+        preservedHumanSetup,
+        savedPlayerPhotos,
+        customPlayers,
+        game.teamNames
+      )
+    );
   };
 
   /* ---------------- TITLE SCREEN ---------------- */
@@ -557,17 +2180,25 @@ export default function App() {
         <OfflineBadge lang={lang} />
         <div className="w-full max-w-4xl flex items-center justify-between gap-2">
           <div className="text-xs font-bold tracking-wide text-emerald-200/80">
-            Rimouski Rules · 4 {fr ? 'Manches' : 'Rounds'}
+            Rimouski Rules · 4 {t.roundsWord}
           </div>
           <div className="flex items-center gap-2">
             <PWAInstallButton lang={lang} />
-            <button
-              type="button"
-              onClick={() => setLang((l) => (l === 'en' ? 'fr' : 'en'))}
-              className="min-h-[40px] px-3 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-bold text-white cursor-pointer"
+            <select
+              value={lang}
+              onChange={(e) => {
+                const v = e.target.value;
+                if (isSupportedLanguage(v)) handleChangeLanguage(v);
+              }}
+              aria-label="Language"
+              className="min-h-[40px] px-2.5 rounded-xl bg-slate-900/85 hover:bg-slate-800 border border-white/20 text-xs font-extrabold text-white cursor-pointer focus:outline-none focus:border-emerald-400"
             >
-              {lang === 'en' ? 'FR' : 'EN'}
-            </button>
+              {SUPPORTED_LANGUAGES.map((opt) => (
+                <option key={opt.code} value={opt.code} className="bg-slate-900 text-white">
+                  {opt.shortLabel} · {opt.nativeName}
+                </option>
+              ))}
+            </select>
             <button
               type="button"
               onClick={() => setRulesOpen(true)}
@@ -602,60 +2233,259 @@ export default function App() {
             <h1 className="font-display text-4xl sm:text-5xl font-bold text-white tracking-tight text-balance">
               {t.title}
             </h1>
+            <div className="mx-auto lg:mx-0 w-full max-w-[270px] sm:max-w-[310px]">
+              <img
+                src={jgLogo}
+                alt="JG Interactive Gaming — Games Designed by Gamers, for Gamers."
+                width={640}
+                height={427}
+                loading="eager"
+                decoding="async"
+                fetchPriority="high"
+                referrerPolicy="no-referrer"
+                className="w-full h-auto rounded-2xl border border-amber-400/35 shadow-2xl shadow-black/50"
+              />
+            </div>
+            <div className="text-xs sm:text-sm text-emerald-200/80 leading-relaxed space-y-1.5">
+              <div className="font-mono-num">
+                <div>Version: 1.00</div>
+                <div>Build: 261219.01</div>
+                <div>Date: December 19, 2026</div>
+              </div>
+              <div>
+                Coded with: Google Ai Studio
+              </div>
+            </div>
             <p className="text-sm sm:text-base text-emerald-100/85 max-w-xl mx-auto lg:mx-0 leading-relaxed">
-              {fr
-                ? 'Jouez une vraie partie de Canasta Hand & Foot optimisée pour iPhone, fidèle au barème de votre feuille de pointage : seuils dynamiques (50 à 190 pts), Canastas Pures/Impures, Classique et bonus Pied.'
-                : 'Play a complete 2v2 Hand & Foot Canasta match built for iPhone thumb control, powered by every rule from your scoring sheet: 50–190 opening thresholds, Pure & Impure Canastas, Classique, and per-player Foot bonuses.'}
+              {t.heroDescription}
             </p>
 
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center lg:justify-start gap-3 pt-2">
-              <button
-                type="button"
-                onClick={startNewMatch}
-                className="min-h-[50px] px-6 rounded-xl bg-emerald-400 hover:bg-emerald-300 active:scale-[0.98] text-slate-950 font-extrabold text-base flex items-center justify-center gap-2 shadow-xl shadow-black/30 transition-all cursor-pointer"
-              >
-                <Play className="w-5 h-5 fill-current" />
-                {t.startGame}
-              </button>
-
-              {savedGame && (
+            {/* Clear 3-Step Pre-Match Flow: 1. Create Players -> 2. Create Team -> 3. New 4-Round Match */}
+            <div className="space-y-2.5 pt-2 max-w-md mx-auto lg:mx-0">
+              <div className="grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
-                  onClick={resumeSavedMatch}
-                  className="min-h-[50px] px-5 rounded-xl bg-slate-900/80 hover:bg-slate-900 border border-amber-400/50 text-amber-300 font-bold text-sm flex items-center justify-center gap-2 transition-all cursor-pointer"
+                  onClick={() => {
+                    soundFx.playTap();
+                    setAvatarPhotosModalOpen(true);
+                  }}
+                  className="min-h-[48px] px-3.5 py-2 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 active:scale-[0.98] border border-sky-400/55 text-sky-100 font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-md transition-all cursor-pointer"
                 >
-                  {t.resumeGame} ({t.roundLabel} {savedGame.roundNumber}/4)
+                  <span className="w-5 h-5 rounded-full bg-sky-400 text-slate-950 text-[11px] font-black flex items-center justify-center shrink-0">
+                    1
+                  </span>
+                  <UserPlus className="w-4 h-4 text-sky-300 shrink-0" />
+                  <span className="truncate">
+                    {lang === 'fr'
+                      ? 'Créer joueurs'
+                      : lang === 'es'
+                        ? 'Crear jugadores'
+                        : lang === 'de'
+                          ? 'Spieler erstellen'
+                          : lang === 'it'
+                            ? 'Crea giocatori'
+                            : 'Create Players'}
+                  </span>
                 </button>
-              )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundFx.playTap();
+                    setTeamSetupModalOpen(true);
+                  }}
+                  className="min-h-[48px] px-3.5 py-2 rounded-xl bg-orange-500/20 hover:bg-orange-500/30 active:scale-[0.98] border border-orange-400/60 text-orange-100 font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-md transition-all cursor-pointer"
+                >
+                  <span className="w-5 h-5 rounded-full bg-orange-400 text-slate-950 text-[11px] font-black flex items-center justify-center shrink-0">
+                    2
+                  </span>
+                  <Users className="w-4 h-4 text-orange-300 shrink-0" />
+                  <span className="truncate">
+                    {lang === 'fr'
+                      ? 'Créer équipe'
+                      : lang === 'es'
+                        ? 'Crear equipo'
+                        : lang === 'de'
+                          ? 'Team erstellen'
+                          : lang === 'it'
+                            ? 'Crea squadra'
+                            : 'Create Team'}
+                  </span>
+                </button>
+              </div>
+
+              {/* Team Setup (2 vs 2) Card positioned directly above the New 4-Round Match button */}
+              <div className="rounded-2xl bg-slate-950/75 border border-white/15 p-3 space-y-2 text-left">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-xs sm:text-sm font-bold text-amber-300 flex items-center gap-1.5">
+                    <Users className="w-4 h-4 shrink-0" />
+                    {t.chooseThreePlayers}
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundFx.playTap();
+                      setTeamSetupModalOpen(true);
+                    }}
+                    className="min-h-[28px] px-2.5 rounded-lg bg-orange-500/20 hover:bg-orange-500/30 border border-orange-400/55 text-[11px] font-extrabold text-orange-100 flex items-center gap-1 cursor-pointer transition-colors shrink-0"
+                  >
+                    <Users className="w-3 h-3 text-orange-300" />
+                    {lang === 'fr'
+                      ? 'Modifier'
+                      : lang === 'es'
+                        ? 'Editar'
+                        : lang === 'de'
+                          ? 'Ändern'
+                          : lang === 'it'
+                            ? 'Modifica'
+                            : 'Edit Teams'}
+                  </button>
+                </div>
+
+                {(() => {
+                  const humanDisplayName =
+                    humanSetup.name.trim() || getDefaultProfilesForLanguage(lang)[1].name;
+                  const partnerName = selectedBots[1];
+                  const opp1Name = selectedBots[0];
+                  const opp2Name = selectedBots[2];
+                  const humanPhoto =
+                    getSavedPhotoForName(savedPlayerPhotos, humanDisplayName) ??
+                    (humanSetup.avatarId === 'custom' ? humanSetup.customAvatarDataUrl : undefined);
+                  const partnerProf = getDefaultProfileByName(partnerName, customPlayers);
+                  const opp1Prof = getDefaultProfileByName(opp1Name, customPlayers);
+                  const opp2Prof = getDefaultProfileByName(opp2Name, customPlayers);
+                  const partnerPhoto = getSavedPhotoForName(savedPlayerPhotos, partnerName);
+                  const opp1Photo = getSavedPhotoForName(savedPlayerPhotos, opp1Name);
+                  const opp2Photo = getSavedPhotoForName(savedPlayerPhotos, opp2Name);
+                  const t1Name =
+                    teamNamesSetup.team1.trim() || `${humanDisplayName} & ${partnerName}`;
+                  const t2Name = teamNamesSetup.team2.trim() || BOT_TEAM_PRESETS[lang][0];
+
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundFx.playTap();
+                        setTeamSetupModalOpen(true);
+                      }}
+                      className="w-full grid grid-cols-2 gap-2 text-left cursor-pointer group"
+                    >
+                      <div className="rounded-xl bg-orange-100/95 group-hover:bg-orange-100 border-2 border-orange-400 px-2.5 py-2 space-y-1.5 transition-colors">
+                        <div className="text-[11px] font-extrabold text-orange-950 truncate">
+                          {t1Name}
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <PlayerAvatar
+                            name={humanDisplayName}
+                            gender={humanSetup.gender}
+                            avatarId={humanPhoto ? 'custom' : humanSetup.avatarId}
+                            customAvatarDataUrl={humanPhoto}
+                            teamId="team1"
+                            size="xs"
+                            active
+                          />
+                          <PlayerAvatar
+                            name={partnerName}
+                            gender={partnerProf?.gender}
+                            skillLevel={partnerProf?.skillLevel}
+                            avatarId={partnerPhoto ? 'custom' : partnerProf?.defaultAvatarId}
+                            customAvatarDataUrl={partnerPhoto}
+                            teamId="team1"
+                            size="xs"
+                          />
+                          <div className="min-w-0 text-[10px] font-bold text-orange-900 leading-tight truncate">
+                            <div className="truncate">{humanDisplayName}</div>
+                            <div className="truncate">{partnerName}</div>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="rounded-xl bg-purple-100/95 group-hover:bg-purple-100 border-2 border-purple-400 px-2.5 py-2 space-y-1.5 transition-colors">
+                        <div className="text-[11px] font-extrabold text-purple-950 truncate">
+                          {t2Name}
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <PlayerAvatar
+                            name={opp1Name}
+                            gender={opp1Prof?.gender}
+                            skillLevel={opp1Prof?.skillLevel}
+                            avatarId={opp1Photo ? 'custom' : opp1Prof?.defaultAvatarId}
+                            customAvatarDataUrl={opp1Photo}
+                            teamId="team2"
+                            size="xs"
+                          />
+                          <PlayerAvatar
+                            name={opp2Name}
+                            gender={opp2Prof?.gender}
+                            skillLevel={opp2Prof?.skillLevel}
+                            avatarId={opp2Photo ? 'custom' : opp2Prof?.defaultAvatarId}
+                            customAvatarDataUrl={opp2Photo}
+                            teamId="team2"
+                            size="xs"
+                          />
+                          <div className="min-w-0 text-[10px] font-bold text-purple-900 leading-tight truncate">
+                            <div className="truncate">{opp1Name}</div>
+                            <div className="truncate">{opp2Name}</div>
+                          </div>
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })()}
+              </div>
+
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={startNewMatch}
+                  className="flex-1 min-h-[52px] px-5 rounded-xl bg-emerald-400 hover:bg-emerald-300 active:scale-[0.98] text-slate-950 font-extrabold text-base flex items-center justify-center gap-2 shadow-xl shadow-black/30 transition-all cursor-pointer"
+                >
+                  <span className="w-5 h-5 rounded-full bg-slate-950 text-emerald-300 text-[11px] font-black flex items-center justify-center shrink-0">
+                    3
+                  </span>
+                  <Play className="w-5 h-5 fill-current shrink-0" />
+                  <span>{t.startGame}</span>
+                </button>
+
+                {savedGame && (
+                  <button
+                    type="button"
+                    onClick={resumeSavedMatch}
+                    className="min-h-[52px] px-4 rounded-xl bg-slate-900/80 hover:bg-slate-900 border border-amber-400/50 text-amber-300 font-bold text-sm flex items-center justify-center gap-2 transition-all cursor-pointer shrink-0"
+                  >
+                    {t.resumeGame} ({t.roundLabel} {savedGame.roundNumber}/4)
+                  </button>
+                )}
+              </div>
             </div>
           </div>
 
-          {/* Right Column: Rules Snapshot & Local Stats */}
+          {/* Right Column: Rules & Match Stats Snapshot */}
           <div className="lg:col-span-5 space-y-3">
-            <div className="rounded-2xl bg-slate-950/65 border border-white/10 p-5 space-y-4">
+            <div className="rounded-2xl bg-slate-950/65 border border-white/10 p-4 space-y-3">
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-bold text-amber-300">
-                  {fr ? 'Barème Officiel Intégré' : 'Built-In Rimouski Rules'}
+                  {t.builtInRules}
                 </h2>
                 <span className="text-xs font-mono-num text-emerald-300 font-bold">10,000 pts</span>
               </div>
 
               <div className="grid grid-cols-2 gap-2 text-xs font-mono-num">
-                <div className="p-2.5 rounded-xl bg-white/5">
+                <div className="p-2 rounded-xl bg-white/5">
                   <div className="text-slate-400 font-sans">Pure Canasta</div>
-                  <div className="text-base font-bold text-emerald-300">+500 pts</div>
+                  <div className="text-sm font-bold text-emerald-300">+500 pts</div>
                 </div>
-                <div className="p-2.5 rounded-xl bg-white/5">
+                <div className="p-2 rounded-xl bg-white/5">
                   <div className="text-slate-400 font-sans">Impure Canasta</div>
-                  <div className="text-base font-bold text-amber-300">+300 pts</div>
+                  <div className="text-sm font-bold text-amber-300">+300 pts</div>
                 </div>
-                <div className="p-2.5 rounded-xl bg-white/5">
+                <div className="p-2 rounded-xl bg-white/5">
                   <div className="text-slate-400 font-sans">Classique</div>
-                  <div className="text-base font-bold text-sky-300">2,500 pts</div>
+                  <div className="text-sm font-bold text-sky-300">2,500 pts</div>
                 </div>
-                <div className="p-2.5 rounded-xl bg-white/5">
+                <div className="p-2 rounded-xl bg-white/5">
                   <div className="text-slate-400 font-sans">3&apos;s Penalty</div>
-                  <div className="text-base font-bold text-rose-400">-100 pts</div>
+                  <div className="text-sm font-bold text-rose-400">-100 pts</div>
                 </div>
               </div>
 
@@ -670,10 +2500,489 @@ export default function App() {
         </main>
 
         <footer className="w-full max-w-4xl text-center text-xs text-emerald-200/60">
-          {fr
-            ? 'Astuce iPhone : Dans Safari, touchez Partager → Sur l’écran d’accueil pour jouer en plein écran.'
-            : 'iPhone tip: Tap Share → Add to Home Screen in Safari for full-screen native-style play.'}
+          {t.iphoneTip}
         </footer>
+
+        {feedbackMsg && (
+          <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[60] px-4 py-2 rounded-xl bg-slate-950/95 border border-emerald-400/50 text-emerald-200 text-xs font-bold shadow-2xl">
+            {feedbackMsg}
+          </div>
+        )}
+
+        <AvatarPhotosModal
+          open={avatarPhotosModalOpen}
+          lang={lang}
+          humanName={humanSetup.name || getDefaultProfilesForLanguage(lang)[1].name}
+          humanGender={humanSetup.gender}
+          customPlayers={customPlayers}
+          savedPlayerPhotos={savedPlayerPhotos}
+          onAddCustomPlayer={handleAddCustomPlayer}
+          onToggleCustomPlayerHuman={handleToggleCustomPlayerHuman}
+          onSelectHumanPlayer={(name) => {
+            handleSelectRosterProfile(name);
+            showFeedback(
+              fr ? `Vous jouez maintenant comme ${name}` : `Now playing as ${name}`
+            );
+          }}
+          onDeleteCustomPlayer={handleDeleteCustomPlayer}
+          onUploadPhoto={handleUploadPhotoForPlayer}
+          onResetToDefault={handleResetPlayerToDefaultAvatar}
+          onClose={() => setAvatarPhotosModalOpen(false)}
+        />
+
+        {/* Team Selection Modal (matching AvatarPhotosModal with Done button) */}
+        {teamSetupModalOpen && (
+          <div
+            className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
+            onClick={() => setTeamSetupModalOpen(false)}
+          >
+            <div
+              className="w-full max-w-lg max-h-[90dvh] rounded-2xl bg-slate-900 border border-white/15 shadow-2xl flex flex-col overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Header */}
+              <div className="px-4 py-3 border-b border-white/10 bg-slate-950/60 flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <h2 className="text-base font-extrabold text-amber-300 flex items-center gap-1.5">
+                    <Users className="w-4 h-4 text-orange-300 shrink-0" />
+                    {t.chooseThreePlayers}
+                  </h2>
+                  <p className="text-[11px] text-slate-300 mt-0.5 leading-snug">
+                    {lang === 'fr'
+                      ? 'Nommez votre équipe, choisissez l’équipe adverse et les 4 joueurs.'
+                      : lang === 'es'
+                        ? 'Nombra tu equipo, elige el equipo rival y los 4 jugadores.'
+                        : lang === 'de'
+                          ? 'Benenne dein Team, wähle das Bot-Team und die 4 Spieler.'
+                          : lang === 'it'
+                            ? 'Nomina la tua squadra, scegli il team bot e i 4 giocatori.'
+                            : 'Name your team, pick a bot team, and assign all 4 table seats.'}
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleRandomizeBots}
+                    className="min-h-[38px] px-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/10 text-xs font-bold text-slate-100 flex items-center gap-1 cursor-pointer transition-colors"
+                    title={t.randomBtn}
+                  >
+                    <Shuffle className="w-3.5 h-3.5 text-emerald-300" />
+                    <span className="hidden sm:inline">{t.randomBtn}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundFx.playTap();
+                      setTeamSetupModalOpen(false);
+                    }}
+                    className="min-w-[38px] min-h-[38px] rounded-xl bg-white/10 hover:bg-white/20 text-slate-200 flex items-center justify-center cursor-pointer"
+                    aria-label={t.closeLabel}
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Scrollable Team Names + 4 Seats Body */}
+              <div ref={teamSetupRef} className="p-3 sm:p-4 overflow-y-auto space-y-3">
+                {/* Team Names Row: Custom User Team Name (Light Orange) + Predetermined Bot Team Picker (Light Purple) */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {/* User Custom Team Name */}
+                  <div className="rounded-xl bg-orange-100/95 border-2 border-orange-400 px-2.5 py-2 space-y-1">
+                    <label className="block text-[10px] font-extrabold uppercase tracking-wide text-orange-950">
+                      {lang === 'fr'
+                        ? 'Nom de votre équipe'
+                        : lang === 'es'
+                          ? 'Nombre de tu equipo'
+                          : lang === 'de'
+                            ? 'Dein Teamname'
+                            : lang === 'it'
+                              ? 'Nome tua squadra'
+                              : 'Your Team Name'}
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={24}
+                      value={teamNamesSetup.team1}
+                      onChange={(e) =>
+                        setTeamNamesSetup((prev) => ({ ...prev, team1: e.target.value }))
+                      }
+                      placeholder={
+                        lang === 'fr'
+                          ? 'Ex: Équipe Gilles'
+                          : lang === 'es'
+                            ? 'Ej: Los Campeones'
+                            : lang === 'de'
+                              ? 'z.B. Traumteam'
+                              : lang === 'it'
+                                ? 'Es: Squadra Oro'
+                                : 'e.g. Dream Team'
+                      }
+                      className="w-full min-h-[34px] px-2 rounded-lg bg-white/90 border border-orange-400/80 focus:border-orange-600 focus:outline-none text-xs font-extrabold text-orange-950 placeholder:text-orange-900/45"
+                    />
+                  </div>
+
+                  {/* Predetermined Bot Team Name Dropdown + Quick Shuffle */}
+                  <div className="rounded-xl bg-purple-100/95 border-2 border-purple-400 px-2.5 py-2 space-y-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <label className="block text-[10px] font-extrabold uppercase tracking-wide text-purple-950">
+                        {lang === 'fr'
+                          ? 'Équipe adverse (Robots)'
+                          : lang === 'es'
+                            ? 'Equipo rival (Bots)'
+                            : lang === 'de'
+                              ? 'Bot-Teamname'
+                              : lang === 'it'
+                                ? 'Squadra Bot'
+                                : 'Bot Team Name'}
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          soundFx.playTap();
+                          const presets = BOT_TEAM_PRESETS[lang];
+                          const others = presets.filter((n) => n !== teamNamesSetup.team2);
+                          const nextName =
+                            others[Math.floor(Math.random() * others.length)] ?? presets[0];
+                          setTeamNamesSetup((prev) => ({ ...prev, team2: nextName }));
+                        }}
+                        className="text-[10px] font-extrabold text-purple-900 hover:text-purple-950 inline-flex items-center gap-0.5 cursor-pointer"
+                        title={fr ? 'Autre nom' : 'Random bot team name'}
+                      >
+                        <Shuffle className="w-2.5 h-2.5" />
+                        {fr ? 'Autre' : 'Next'}
+                      </button>
+                    </div>
+                    <select
+                      value={
+                        BOT_TEAM_PRESETS[lang].includes(teamNamesSetup.team2)
+                          ? teamNamesSetup.team2
+                          : BOT_TEAM_PRESETS[lang][0]
+                      }
+                      onChange={(e) => {
+                        soundFx.playTap();
+                        setTeamNamesSetup((prev) => ({ ...prev, team2: e.target.value }));
+                      }}
+                      aria-label={fr ? 'Nom équipe adverse' : 'Bot Team Name'}
+                      className="w-full min-h-[34px] px-2 rounded-lg bg-white/90 border border-purple-400/80 focus:border-purple-600 focus:outline-none text-xs font-extrabold text-purple-950 cursor-pointer"
+                    >
+                      {BOT_TEAM_PRESETS[lang].map((preset) => (
+                        <option key={preset} value={preset} className="bg-slate-900 text-white">
+                          {preset}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {/* 4 Table Seats: Play As (You) + Your Partner (Light Orange) vs Opponent 1 & Opponent 2 (Light Purple) */}
+                <div className="space-y-2">
+                  {(() => {
+                    const humanDisplayName =
+                      humanSetup.name.trim() || getDefaultProfilesForLanguage(lang)[1].name;
+                    const humanPhoto =
+                      getSavedPhotoForName(savedPlayerPhotos, humanDisplayName) ??
+                      (humanSetup.avatarId === 'custom' ? humanSetup.customAvatarDataUrl : undefined);
+                    const isInRoster = availableRoster.some(
+                      (p) => p.name.toLowerCase() === humanDisplayName.toLowerCase()
+                    );
+                    const playAsOptions = [...availableRoster].sort((a, b) => {
+                      const aCur = a.name.toLowerCase() === humanDisplayName.toLowerCase() ? 0 : 1;
+                      const bCur = b.name.toLowerCase() === humanDisplayName.toLowerCase() ? 0 : 1;
+                      if (aCur !== bCur) return aCur - bCur;
+                      const aHum = a.isHumanProfile ? 0 : 1;
+                      const bHum = b.isHumanProfile ? 0 : 1;
+                      return aHum - bHum;
+                    });
+                    return (
+                      <div className="rounded-xl bg-orange-200/95 border-2 border-orange-500 px-2.5 py-2 flex items-center justify-between gap-2 shadow-sm">
+                        <div className="flex items-center gap-2 min-w-0 flex-1">
+                          <PlayerAvatar
+                            name={humanDisplayName}
+                            gender={humanSetup.gender}
+                            avatarId={humanPhoto ? 'custom' : humanSetup.avatarId}
+                            customAvatarDataUrl={humanPhoto}
+                            teamId="team1"
+                            size="sm"
+                            active
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-[10px] font-extrabold uppercase tracking-wide text-orange-950">
+                                {fr ? 'Jouer comme (Vous)' : 'Play As (You)'}
+                              </span>
+                              <span className="text-[9px] font-extrabold px-1.5 py-0.2 rounded border bg-emerald-700/15 text-emerald-950 border-emerald-700/40 leading-tight">
+                                {fr ? 'Humain' : 'Human'}
+                              </span>
+                            </div>
+                            <select
+                              value={humanDisplayName}
+                              onChange={(e) => handleSelectRosterProfile(e.target.value)}
+                              aria-label={fr ? 'Jouer comme' : 'Play As'}
+                              className={`w-full bg-transparent text-sm font-extrabold focus:outline-none cursor-pointer pr-1 ${getPlayerNameColorOnLightClass(
+                                humanSetup.gender,
+                                true
+                              )}`}
+                            >
+                              {!isInRoster && (
+                                <option value={humanDisplayName} className="bg-slate-900 text-white">
+                                  {humanDisplayName} · {fr ? 'Humain' : 'Human'}
+                                </option>
+                              )}
+                              {playAsOptions.map((opt) => (
+                                <option
+                                  key={`playas_${opt.isCustom ? 'cp' : 'def'}_${opt.name}`}
+                                  value={opt.name}
+                                  className="bg-slate-900 text-white"
+                                >
+                                  {opt.name} ·{' '}
+                                  {opt.isHumanProfile
+                                    ? fr
+                                      ? 'Humain ★'
+                                      : 'Human ★'
+                                    : opt.skillLevel === 'expert'
+                                      ? t.skillExpert
+                                      : opt.skillLevel === 'intermediate'
+                                        ? t.skillIntermediate
+                                        : t.skillBeginner}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          <label
+                            className="min-h-[30px] min-w-[30px] rounded-lg bg-white/75 hover:bg-white border border-orange-400/80 text-orange-900 flex items-center justify-center cursor-pointer transition-colors"
+                            title={
+                              fr
+                                ? `Photo personnelle pour ${humanDisplayName}`
+                                : `Personal photo for ${humanDisplayName}`
+                            }
+                          >
+                            <Camera className="w-3.5 h-3.5" />
+                            <input
+                              type="file"
+                              accept="image/*"
+                              onChange={(e) => handleUploadPhotoForPlayer(humanDisplayName, e)}
+                              className="hidden"
+                            />
+                          </label>
+                          {humanPhoto && (
+                            <button
+                              type="button"
+                              onClick={() => handleResetPlayerToDefaultAvatar(humanDisplayName)}
+                              className="min-h-[30px] min-w-[30px] rounded-lg bg-white/75 hover:bg-white border border-orange-400/80 text-orange-900 flex items-center justify-center cursor-pointer transition-colors"
+                              title={
+                                fr
+                                  ? `Revenir à l'avatar par défaut pour ${humanDisplayName}`
+                                  : `Restore default avatar for ${humanDisplayName}`
+                              }
+                              aria-label={
+                                fr
+                                  ? `Avatar par défaut pour ${humanDisplayName}`
+                                  : `Default avatar for ${humanDisplayName}`
+                              }
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  {(
+                    [
+                      {
+                        seatIdx: 1 as const,
+                        label: t.yourPartner,
+                        teamId: 'team1' as TeamId,
+                      },
+                      {
+                        seatIdx: 0 as const,
+                        label: t.opponent1,
+                        teamId: 'team2' as TeamId,
+                      },
+                      {
+                        seatIdx: 2 as const,
+                        label: t.opponent2,
+                        teamId: 'team2' as TeamId,
+                      },
+                    ] as const
+                  ).map(({ seatIdx, label, teamId }) => {
+                    const isTeam1 = teamId === 'team1';
+                    const chosenName = selectedBots[seatIdx];
+                    const chosenProf = getDefaultProfileByName(chosenName, customPlayers);
+                    const chosenSkill = chosenProf?.skillLevel ?? 'intermediate';
+                    const chosenPhoto = getSavedPhotoForName(savedPlayerPhotos, chosenName);
+                    const chosenNameColor = getPlayerNameColorOnLightClass(chosenProf?.gender, false);
+                    const chosenSkillLabel =
+                      chosenSkill === 'expert'
+                        ? t.skillExpert
+                        : chosenSkill === 'intermediate'
+                          ? t.skillIntermediate
+                          : t.skillBeginner;
+                    const humanNorm = (
+                      humanSetup.name || getDefaultProfilesForLanguage(lang)[1].name
+                    )
+                      .trim()
+                      .toLowerCase();
+                    const options = availableRoster
+                      .filter((p) => p.name.toLowerCase() !== humanNorm)
+                      .sort((a, b) => {
+                        const aCur = a.name === chosenName ? 0 : 1;
+                        const bCur = b.name === chosenName ? 0 : 1;
+                        return aCur - bCur;
+                      });
+
+                    const rowBoxClass = isTeam1
+                      ? partnerHighlightFlash
+                        ? 'bg-orange-200 border-2 border-emerald-600 ring-2 ring-emerald-400 shadow-lg scale-[1.01]'
+                        : 'bg-orange-200/95 border-2 border-orange-500 shadow-sm'
+                      : 'bg-purple-200/95 border-2 border-purple-500 shadow-sm';
+                    const labelColorClass = isTeam1 ? 'text-orange-950' : 'text-purple-950';
+                    const iconBtnClass = isTeam1
+                      ? 'bg-white/75 hover:bg-white border border-orange-400/80 text-orange-900'
+                      : 'bg-white/75 hover:bg-white border border-purple-400/80 text-purple-900';
+
+                    return (
+                      <div
+                        key={seatIdx}
+                        className={`rounded-xl px-2.5 py-2 flex items-center justify-between gap-2 transition-all ${rowBoxClass}`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0 flex-1">
+                          <PlayerAvatar
+                            name={chosenName}
+                            gender={chosenProf?.gender}
+                            skillLevel={chosenSkill}
+                            avatarId={chosenPhoto ? 'custom' : chosenProf?.defaultAvatarId}
+                            customAvatarDataUrl={chosenPhoto}
+                            teamId={teamId}
+                            size="sm"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className={`text-[10px] font-extrabold uppercase tracking-wide ${labelColorClass}`}
+                              >
+                                {label}
+                              </span>
+                              <span
+                                className={`text-[9px] font-extrabold px-1.5 py-0.2 rounded border leading-tight ${getSkillBadgeOnLightClasses(
+                                  chosenSkill
+                                )}`}
+                              >
+                                {chosenSkillLabel}
+                              </span>
+                            </div>
+                            <select
+                              value={chosenName}
+                              onChange={(e) => handleSelectBotSeat(seatIdx, e.target.value)}
+                              aria-label={label}
+                              className={`w-full bg-transparent text-sm font-extrabold focus:outline-none cursor-pointer pr-1 ${chosenNameColor}`}
+                            >
+                              {options.map((opt) => {
+                                const optSkill =
+                                  opt.skillLevel === 'expert'
+                                    ? t.skillExpert
+                                    : opt.skillLevel === 'intermediate'
+                                      ? t.skillIntermediate
+                                      : t.skillBeginner;
+                                return (
+                                  <option
+                                    key={`${opt.isCustom ? 'cp' : 'def'}_${opt.name}`}
+                                    value={opt.name}
+                                    className="bg-slate-900 text-white"
+                                  >
+                                    {opt.name} · {optSkill}
+                                    {opt.isCustom ? ' ★' : ''}
+                                  </option>
+                                );
+                              })}
+                            </select>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          {!isTeam1 && (
+                            <button
+                              type="button"
+                              onClick={() => handleSelectBotSeat(1, chosenName)}
+                              className="min-h-[30px] px-1.5 rounded-lg bg-orange-500/20 hover:bg-orange-500/35 border border-orange-600/45 text-orange-950 text-[10px] font-extrabold flex items-center gap-0.5 cursor-pointer transition-colors"
+                              title={
+                                fr
+                                  ? `Choisir ${chosenName} comme partenaire`
+                                  : `Make ${chosenName} your teammate`
+                              }
+                              aria-label={
+                                fr
+                                  ? `Choisir ${chosenName} comme partenaire`
+                                  : `Make ${chosenName} your teammate`
+                              }
+                            >
+                              <ArrowUp className="w-3 h-3" />
+                              <span className="hidden sm:inline">{fr ? 'Part.' : 'Team'}</span>
+                            </button>
+                          )}
+                          <label
+                            className={`min-h-[30px] min-w-[30px] rounded-lg flex items-center justify-center cursor-pointer transition-colors ${iconBtnClass}`}
+                            title={
+                              fr
+                                ? `Photo personnelle pour ${chosenName}`
+                                : `Personal photo for ${chosenName}`
+                            }
+                          >
+                            <Camera className="w-3.5 h-3.5" />
+                            <input
+                              type="file"
+                              accept="image/*"
+                              onChange={(e) => handleUploadPhotoForPlayer(chosenName, e)}
+                              className="hidden"
+                            />
+                          </label>
+                          {chosenPhoto && (
+                            <button
+                              type="button"
+                              onClick={() => handleResetPlayerToDefaultAvatar(chosenName)}
+                              className={`min-h-[30px] min-w-[30px] rounded-lg flex items-center justify-center cursor-pointer transition-colors ${iconBtnClass}`}
+                              title={
+                                fr
+                                  ? `Revenir à l'avatar par défaut pour ${chosenName}`
+                                  : `Restore default avatar for ${chosenName}`
+                              }
+                              aria-label={
+                                fr
+                                  ? `Avatar par défaut pour ${chosenName}`
+                                  : `Default avatar for ${chosenName}`
+                              }
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Footer with Done Button matching AvatarPhotosModal */}
+              <div className="px-4 py-3 border-t border-white/10 bg-slate-950/60 flex items-center justify-end">
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundFx.playTap();
+                    setTeamSetupModalOpen(false);
+                  }}
+                  className="min-h-[40px] px-5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-sm font-extrabold cursor-pointer"
+                >
+                  {t.doneLabel}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         <RulesModal open={rulesOpen} onClose={() => setRulesOpen(false)} lang={lang} />
       </div>
@@ -687,70 +2996,376 @@ export default function App() {
   const team2Threshold = getOpeningThreshold(game.teamScores.team2);
   const topDiscard = game.discardPile[game.discardPile.length - 1];
   const currentPlayer = game.players[game.currentPlayerIndex];
-  const activeMelds = meldTab === 'team1' ? game.teamMelds.team1 : game.teamMelds.team2;
+  const team1SortedMelds = sortMeldsAscending(game.teamMelds.team1);
+  const team2SortedMelds = sortMeldsAscending(game.teamMelds.team2);
   const team1ReadyToGoOut = canTeamGoOut(game.teamMelds.team1);
+  const team2ReadyToGoOut = canTeamGoOut(game.teamMelds.team2);
+  const personalDecksRemaining = totalPersonalDeckCount(game) > 0;
+  const partnerPlayer = game.players[2];
+  const humanAtLastFootCard =
+    Boolean(isHumanTurn && game.turnPhase === 'PLAY' && humanPlayer?.inFoot && humanActiveCards.length === 1);
+  const lastDiscardName = game.lastDiscardedBy ?? '—';
+  const lastDiscardPlayer = game.players.find((pl) => pl.name === game.lastDiscardedBy);
+  const lastDiscardNameColor = lastDiscardPlayer
+    ? getPlayerNameColorClass(
+        resolvePlayerGender(lastDiscardPlayer, customPlayers),
+        lastDiscardPlayer.id === currentPlayer?.id
+      )
+    : 'text-amber-200';
+  const nowPlayingName = currentPlayer?.name ?? '—';
 
-  const canGoOutByDiscard =
+  const selectedNaturalsForBtn = selectedCards.filter((c) => !isWildCard(c) && !isThreeCard(c));
+  const canOpenImpureBuilderFromPair =
     isHumanTurn &&
     game.turnPhase === 'PLAY' &&
-    humanPlayer?.inFoot &&
-    humanActiveCards.length === 1 &&
-    selectedCards.length === 1 &&
-    team1ReadyToGoOut;
+    humanHasOpened &&
+    !selectedCards.some(isThreeCard) &&
+    selectedNaturalsForBtn.length >= 2 &&
+    humanWildCardsInHand.length > 0 &&
+    Array.from(new Set(selectedNaturalsForBtn.map((c) => c.rank))).some(
+      (r) => selectedNaturalsForBtn.filter((c) => c.rank === r).length >= 2
+    );
 
   const canMeldNow =
     isHumanTurn &&
     game.turnPhase === 'PLAY' &&
     Boolean(meldAnalysis?.valid) &&
-    (game.teamOpened.team1 || (meldAnalysis?.totalPoints ?? 0) >= team1Threshold);
+    (humanHasOpened || (meldAnalysis?.totalPoints ?? 0) >= team1Threshold);
+
+  const partnerHasOpened = Boolean(partnerPlayer && hasPlayerOpened(game, partnerPlayer));
+  const oppPlayersOpenedCount = [game.players[1], game.players[3]].filter(
+    (pl) => pl && hasPlayerOpened(game, pl)
+  ).length;
+
+  const actionLog = game.actionLog ?? [];
+  const seenSet = new Set(seenActionIds);
+  const unreadActions = actionLog.filter((ev) => !seenSet.has(ev.id));
+
+  const openActionLog = () => {
+    dismissActionBanner();
+    setSeenActionIds(actionLog.map((e) => e.id));
+    setActionLogOpen(true);
+  };
+
+  const renderTeamMeldsBlock = (teamId: TeamId, compactMode: boolean) => {
+    const isTeam1 = teamId === 'team1';
+    const melds = isTeam1 ? team1SortedMelds : team2SortedMelds;
+    const completedMelds = melds.filter((m) => m.cards.length >= 7);
+    const inProgressMelds = melds.filter((m) => m.cards.length < 7);
+    const counts = isTeam1 ? team1Canastas : team2Canastas;
+    const threshold = isTeam1 ? team1Threshold : team2Threshold;
+    const readyToGoOut = isTeam1 ? team1ReadyToGoOut : team2ReadyToGoOut;
+
+    const statusText = isTeam1
+      ? humanHasOpened
+        ? partnerHasOpened
+          ? `${t.opened} (2/2) ✓`
+          : `${t.opened} (1/2) ✓`
+        : partnerHasOpened
+          ? `${t.opened} (1/2)`
+          : `${t.threshold}: ${threshold}`
+      : oppPlayersOpenedCount === 2
+        ? `${t.opened} (2/2) ✓`
+        : oppPlayersOpenedCount === 1
+          ? `${t.opened} (1/2)`
+          : `${t.threshold}: ${threshold}`;
+
+    const teamHasMelds = melds.length > 0;
+    const statusColor = isTeam1
+      ? humanHasOpened
+        ? 'text-emerald-800'
+        : 'text-amber-900'
+      : oppPlayersOpenedCount === 2
+        ? 'text-emerald-800'
+        : 'text-amber-900';
+
+    const containerTone = isTeam1
+      ? teamHasMelds
+        ? 'bg-orange-200/95 border-2 border-orange-500 shadow-md'
+        : 'bg-orange-100/95 border-2 border-orange-300 shadow-sm'
+      : teamHasMelds
+        ? 'bg-purple-200/95 border-2 border-purple-500 shadow-md'
+        : 'bg-purple-100/95 border-2 border-purple-300 shadow-sm';
+
+    return (
+      <div
+        className={`rounded-xl transition-colors h-full min-h-0 flex flex-col ${
+          compactMode ? 'p-1.5 sm:p-2 gap-1.5' : 'p-2.5 gap-2'
+        } ${containerTone}`}
+      >
+        {/* Team Zone Header: Team Label + Opening Status + Live Pure/Impure Canasta Tally */}
+        <div className="shrink-0 flex flex-wrap items-center justify-between gap-1 text-[11px] leading-tight">
+          <div className="flex items-center gap-1 min-w-0 flex-1">
+            <span
+              className={`w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full shrink-0 ${
+                isTeam1 ? 'bg-orange-600' : 'bg-purple-600'
+              }`}
+            />
+            <span
+              className={`font-extrabold truncate ${
+                isTeam1 ? 'text-orange-950' : 'text-purple-950'
+              }`}
+            >
+              {isTeam1
+                ? game?.teamNames?.team1?.trim() || t.yourMelds
+                : game?.teamNames?.team2?.trim() || t.oppMelds}{' '}
+              ({melds.length})
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0">
+            <span className={`font-mono-num text-[9px] sm:text-[10px] font-extrabold ${statusColor}`}>
+              {statusText}
+            </span>
+            <div
+              className={`font-mono-num text-[9px] sm:text-[10px] font-extrabold px-1.5 py-0.5 rounded-md border shrink-0 shadow-xs ${
+                readyToGoOut
+                  ? isTeam1
+                    ? 'bg-emerald-700 border-emerald-800 text-white'
+                    : 'bg-rose-700 border-rose-800 text-white'
+                  : isTeam1
+                    ? 'bg-orange-700 border-orange-800 text-white'
+                    : 'bg-purple-700 border-purple-800 text-white'
+              }`}
+            >
+              P:{counts.pure}/3 · I:{counts.impure}/3{readyToGoOut ? ' ✓' : ''}
+            </div>
+          </div>
+        </div>
+
+        {/* Personal Opening Reminder when Partner has opened melds on table, but YOU haven't opened yet */}
+        {isTeam1 && !humanHasOpened && melds.length > 0 && (
+          <div className="shrink-0 rounded-lg bg-amber-100 border border-amber-600/60 px-2 py-1 text-[10px] font-extrabold text-amber-950 flex items-center gap-1.5">
+            <Lock className="w-3 h-3 text-amber-800 shrink-0" />
+            <span>
+              {fr
+                ? `${partnerPlayer?.name ?? 'Votre partenaire'} a ouvert — vous devez encore ouvrir avec ${team1Threshold}+ pts (1 Pur + 1 Impur).`
+                : `${partnerPlayer?.name ?? 'Your partner'} opened — you still need ${team1Threshold}+ pts (1 Pure + 1 Impure) to open.`}
+            </span>
+          </div>
+        )}
+
+        {/* Independently Scrollable Melds Body filling the square box */}
+        <div className="flex-1 min-h-0 overflow-y-auto pr-0.5 flex flex-col">
+          {melds.length === 0 ? (
+            <div
+              className={`flex-1 min-h-[48px] py-2 ${
+                compactMode ? 'text-[11px]' : 'text-xs'
+              } flex items-center justify-center font-semibold border border-dashed rounded-lg px-2 text-center ${
+                isTeam1
+                  ? 'text-orange-950/80 border-orange-400/80 bg-white/45'
+                  : 'text-purple-950/80 border-purple-400/80 bg-white/45'
+              }`}
+            >
+              {isTeam1
+                ? humanHasOpened
+                  ? fr
+                    ? 'Aucun étalement.'
+                    : 'No melds yet.'
+                  : fr
+                    ? `Descendez avec ${team1Threshold}+ pts (min. 1 Pur + 1 Impur).`
+                    : `Open with ${team1Threshold}+ pts (min. 1 Pure + 1 Impure).`
+                : fr
+                  ? 'Aucun étalement adverse.'
+                  : 'Opponents have not melded yet.'}
+            </div>
+          ) : (
+            <div className="space-y-1.5">
+              {completedMelds.length > 0 && (
+                <div className="space-y-1">
+                  <div
+                    className={`text-[9px] font-extrabold uppercase tracking-wider px-0.5 ${
+                      isTeam1 ? 'text-orange-950/80' : 'text-purple-950/80'
+                    }`}
+                  >
+                    {fr ? 'Canastas complétées' : 'Completed Canastas'} ({completedMelds.length})
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1">
+                    {completedMelds.map((meld: Meld) => {
+                      const canTapMeld =
+                        isTeam1 &&
+                        isHumanTurn &&
+                        game.turnPhase === 'PLAY' &&
+                        selectedCards.length > 0;
+                      const extendAllowed =
+                        canTapMeld && humanHasOpened && canAddCardsToMeld(selectedCards, meld);
+                      const isHintTarget = Boolean(
+                        isTeam1 && activeHint?.targetMeldId === meld.id
+                      );
+
+                      return (
+                        <MeldGroup
+                          key={meld.id}
+                          meld={meld}
+                          canExtend={extendAllowed}
+                          hintHighlight={isHintTarget}
+                          onExtend={canTapMeld ? handleExtendMeld : undefined}
+                          lang={lang}
+                          compact={compactMode}
+                        />
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {inProgressMelds.length > 0 && (
+                <div className="space-y-1">
+                  {completedMelds.length > 0 && (
+                    <div
+                      className={`text-[9px] font-extrabold uppercase tracking-wider px-0.5 ${
+                        isTeam1 ? 'text-orange-950/80' : 'text-purple-950/80'
+                      }`}
+                    >
+                      {fr ? 'En cours' : 'In Progress'} ({inProgressMelds.length})
+                    </div>
+                  )}
+                  <div
+                    className={
+                      compactMode
+                        ? 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-1'
+                        : 'grid grid-cols-4 sm:grid-cols-6 md:grid-cols-8 gap-1.5'
+                    }
+                  >
+                    {inProgressMelds.map((meld: Meld) => {
+                      const canTapMeld =
+                        isTeam1 &&
+                        isHumanTurn &&
+                        game.turnPhase === 'PLAY' &&
+                        selectedCards.length > 0;
+                      const extendAllowed =
+                        canTapMeld && humanHasOpened && canAddCardsToMeld(selectedCards, meld);
+                      const isHintTarget = Boolean(
+                        isTeam1 && activeHint?.targetMeldId === meld.id
+                      );
+
+                      return (
+                        <MeldGroup
+                          key={meld.id}
+                          meld={meld}
+                          canExtend={extendAllowed}
+                          hintHighlight={isHintTarget}
+                          onExtend={canTapMeld ? handleExtendMeld : undefined}
+                          lang={lang}
+                          compact={compactMode}
+                        />
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
 
   return (
     <div className="h-[100dvh] felt-table flex flex-col overflow-hidden select-none">
       <OfflineBadge lang={lang} />
       {/* Compact Sticky-Feel Top HUD (~52px, well within 15% mobile cap) */}
-      <header className="shrink-0 bg-slate-950/85 backdrop-blur-md border-b border-white/10 px-3 pt-[max(0.45rem,env(safe-area-inset-top))] pb-2">
-        <div className="max-w-5xl mx-auto flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 min-w-0">
+      <header className="shrink-0 bg-slate-950/85 backdrop-blur-md border-b border-white/10 px-2 sm:px-3 pt-[max(0.45rem,env(safe-area-inset-top))] pb-2">
+        <div className="max-w-5xl mx-auto flex items-center justify-between gap-1 sm:gap-2">
+          <div className="flex items-center gap-1 min-w-0 shrink-0">
             <button
               type="button"
-              onClick={() => setGame((g) => (g ? { ...g, status: 'TITLE_MENU' } : null))}
-              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-white/10 hover:bg-white/15 text-slate-200 cursor-pointer"
-              aria-label="Menu"
+              onClick={() => handleSaveGame(false)}
+              className={`min-h-[38px] px-1.5 sm:px-2.5 rounded-xl flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 transition-all cursor-pointer border ${
+                justSavedFlash
+                  ? 'bg-emerald-500 text-slate-950 border-emerald-200 shadow-md shadow-emerald-500/30'
+                  : 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 border-emerald-400/35'
+              }`}
+              aria-label={fr ? 'Sauvegarder la partie' : 'Save Game'}
+              title={fr ? 'Sauvegarder la partie' : 'Save Game'}
             >
-              <LogOut className="w-4 h-4 rotate-180" />
+              {justSavedFlash ? <Check className="w-3.5 h-3.5" /> : <Save className="w-3.5 h-3.5" />}
+              <span className="text-[9px] sm:text-xs font-extrabold leading-none">
+                {justSavedFlash ? t.savedBtn : t.saveBtn}
+              </span>
             </button>
-            <div className="text-xs font-mono-num leading-tight">
+            <button
+              type="button"
+              onClick={() => setQuitConfirmOpen(true)}
+              className="min-h-[38px] px-1.5 sm:px-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/35 text-rose-200 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 transition-all cursor-pointer"
+              aria-label={t.quitBtn}
+              title={t.quitBtn}
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span className="text-[9px] sm:text-xs font-extrabold leading-none">
+                {t.quitBtn}
+              </span>
+            </button>
+            <div className="text-[11px] sm:text-xs font-mono-num leading-tight pl-1 hidden sm:block">
               <div className="font-bold text-amber-300">
                 {t.roundLabel} {game.roundNumber}/4
               </div>
-              <div className="text-[11px] text-slate-400">{t.targetLabel}</div>
+              <div className="text-[10px] text-slate-400 hidden md:block">{t.targetLabel}</div>
             </div>
           </div>
 
-          {/* Live Score Comparison */}
-          <div className="flex items-center gap-2 sm:gap-3 font-mono-num text-xs sm:text-sm">
-            <div className="px-2.5 py-1 rounded-lg bg-sky-500/15 border border-sky-400/30 text-sky-200">
-              <span className="font-sans text-[10px] text-sky-300 mr-1">{fr ? 'Nous' : 'Us'}</span>
-              <strong className="font-extrabold text-white">{game.teamScores.team1.toLocaleString()}</strong>
+          {/* Live Score Comparison (Light Orange = Team 1, Light Purple = Team 2) */}
+          <div className="flex items-center gap-1 sm:gap-2 font-mono-num text-[11px] sm:text-sm min-w-0">
+            <div className="px-1.5 sm:px-2.5 py-1 rounded-lg bg-orange-200/95 border border-orange-400 text-orange-950 leading-tight shadow-sm flex items-center gap-1 min-w-0 max-w-[105px] sm:max-w-[165px]">
+              <span className="font-sans text-[9px] sm:text-[10px] font-bold text-orange-900 truncate">
+                {game.teamNames?.team1?.trim() || t.usShort}
+              </span>
+              <strong className="font-extrabold text-slate-950 shrink-0">{game.teamScores.team1.toLocaleString()}</strong>
             </div>
-            <div className="px-2.5 py-1 rounded-lg bg-pink-500/15 border border-pink-400/30 text-pink-200">
-              <span className="font-sans text-[10px] text-pink-300 mr-1">{fr ? 'Eux' : 'Them'}</span>
-              <strong className="font-extrabold text-white">{game.teamScores.team2.toLocaleString()}</strong>
+            <div className="px-1.5 sm:px-2.5 py-1 rounded-lg bg-purple-200/95 border border-purple-400 text-purple-950 leading-tight shadow-sm flex items-center gap-1 min-w-0 max-w-[105px] sm:max-w-[165px]">
+              <span className="font-sans text-[9px] sm:text-[10px] font-bold text-purple-900 truncate">
+                {game.teamNames?.team2?.trim() || t.themShort}
+              </span>
+              <strong className="font-extrabold text-slate-950 shrink-0">{game.teamScores.team2.toLocaleString()}</strong>
             </div>
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
-              onClick={() => setLang((l) => (l === 'en' ? 'fr' : 'en'))}
-              className="min-h-[40px] px-2.5 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold text-white cursor-pointer"
+              onClick={() => setTableViewOpen((v) => !v)}
+              className={`min-h-[38px] min-w-[34px] px-1.5 sm:px-2.5 rounded-xl flex items-center justify-center gap-1.5 text-xs font-extrabold cursor-pointer transition-all ${
+                tableViewOpen
+                  ? 'bg-amber-400 text-slate-950 shadow-lg'
+                  : 'bg-white/10 hover:bg-white/15 text-emerald-200 border border-white/10'
+              }`}
+              aria-label={t.tableBtn}
             >
-              {lang.toUpperCase()}
+              <Eye className="w-4 h-4" />
+              <span className="hidden sm:inline">{t.tableBtn}</span>
             </button>
             <button
               type="button"
+              onClick={openActionLog}
+              className="relative min-h-[38px] min-w-[34px] px-1.5 sm:px-2.5 rounded-xl bg-white/10 hover:bg-white/15 text-slate-200 flex items-center justify-center gap-1 text-xs font-extrabold cursor-pointer transition-all"
+              aria-label={fr ? 'Actions récentes' : 'Table Actions'}
+            >
+              <Bell className="w-4 h-4" />
+              {unreadActions.length > 0 && (
+                <span className="px-1 py-0.2 rounded-full bg-rose-500 text-white text-[9px] font-mono-num leading-tight">
+                  {unreadActions.length}
+                </span>
+              )}
+            </button>
+            <select
+              value={lang}
+              onChange={(e) => {
+                const v = e.target.value;
+                if (isSupportedLanguage(v)) setLang(v);
+              }}
+              aria-label="Language"
+              className="min-h-[38px] px-1.5 sm:px-2 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-white/15 text-[11px] sm:text-xs font-extrabold text-white cursor-pointer focus:outline-none"
+            >
+              {SUPPORTED_LANGUAGES.map((opt) => (
+                <option key={opt.code} value={opt.code} className="bg-slate-900 text-white">
+                  {opt.shortLabel}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
               onClick={toggleMute}
-              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-white/10 hover:bg-white/15 text-slate-200 cursor-pointer"
+              className="min-h-[38px] min-w-[34px] sm:min-w-[38px] flex items-center justify-center rounded-xl bg-white/10 hover:bg-white/15 text-slate-200 cursor-pointer"
               aria-label="Sound"
             >
               {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
@@ -758,7 +3373,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setRulesOpen(true)}
-              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-white/10 hover:bg-white/15 text-amber-300 cursor-pointer"
+              className="min-h-[38px] min-w-[34px] sm:min-w-[38px] flex items-center justify-center rounded-xl bg-white/10 hover:bg-white/15 text-amber-300 cursor-pointer"
               aria-label={t.rulesBtn}
             >
               <BookOpen className="w-4 h-4" />
@@ -767,366 +3382,1292 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main Playable Arena (Flex-1 Scrollable if needed on small screens) */}
-      <main className="flex-1 min-h-0 overflow-y-auto px-3 py-2.5">
-        <div className="max-w-5xl mx-auto flex flex-col gap-2.5 h-full">
-          {/* Other 3 Players Strip */}
-          <div className="grid grid-cols-3 gap-2">
-            {[game.players[3], game.players[2], game.players[1]].map((pl) => {
+      {/* Main Playable Arena — Full-Length Melds Area */}
+      <main className="flex-1 min-h-0 flex flex-col overflow-hidden px-2.5 sm:px-3 py-1.5 sm:py-2">
+        <div className="max-w-6xl w-full mx-auto flex-1 min-h-0 flex flex-col gap-1.5 sm:gap-2">
+          {/* Other 3 Players Strip: Light Orange (Your Team) vs Light Purple (Opponents) */}
+          <div className="grid grid-cols-3 gap-1.5 sm:gap-2 shrink-0">
+            {[game.players[1], game.players[2], game.players[3]].map((pl) => {
               const isActive = game.players[game.currentPlayerIndex]?.id === pl.id;
-              const isPartner = pl.teamId === 'team1';
+              const isTeam1 = pl.teamId === 'team1';
               const count = getActivePile(pl).length;
+              const plGender = resolvePlayerGender(pl, customPlayers);
+              const plSkill = resolvePlayerSkill(pl, customPlayers);
+              const plNameColor = getPlayerNameColorOnLightClass(plGender, isActive);
+              const skillShort =
+                plSkill === 'expert' ? 'EXP' : plSkill === 'intermediate' ? 'INT' : 'BEG';
+              const skillBadgeLight =
+                plSkill === 'expert'
+                  ? 'bg-amber-700/15 text-amber-950 border-amber-700/40'
+                  : plSkill === 'intermediate'
+                    ? 'bg-sky-700/15 text-sky-950 border-sky-700/35'
+                    : 'bg-slate-900/10 text-slate-800 border-slate-700/30';
+              const plOpened = hasPlayerOpened(game, pl);
+              const teamBoxClass = isTeam1
+                ? plOpened
+                  ? isActive
+                    ? 'bg-orange-300 border-2 border-emerald-600 ring-2 ring-emerald-400 shadow-lg shadow-emerald-950/50'
+                    : 'bg-orange-300 border-2 border-orange-600 shadow-md shadow-orange-950/35'
+                  : isActive
+                    ? 'bg-orange-100 border-2 border-emerald-500 ring-2 ring-emerald-400 shadow-lg shadow-emerald-950/50'
+                    : 'bg-orange-100/95 border border-orange-300 shadow-sm'
+                : plOpened
+                  ? isActive
+                    ? 'bg-purple-300 border-2 border-emerald-600 ring-2 ring-emerald-400 shadow-lg shadow-emerald-950/50'
+                    : 'bg-purple-300 border-2 border-purple-600 shadow-md shadow-purple-950/35'
+                  : isActive
+                    ? 'bg-purple-100 border-2 border-emerald-500 ring-2 ring-emerald-400 shadow-lg shadow-emerald-950/50'
+                    : 'bg-purple-100/95 border border-purple-300 shadow-sm';
+              const counterClass = plOpened
+                ? isTeam1
+                  ? 'px-1.5 py-0.5 rounded-md bg-orange-700 text-white font-extrabold shadow-sm'
+                  : 'px-1.5 py-0.5 rounded-md bg-purple-700 text-white font-extrabold shadow-sm'
+                : 'font-extrabold text-slate-900';
               return (
                 <div
                   key={pl.id}
-                  className={`rounded-xl px-2.5 py-1.5 border transition-colors ${
-                    isActive
-                      ? 'bg-amber-500/20 border-amber-400 text-white'
-                      : 'bg-slate-950/50 border-white/10 text-slate-300'
-                  }`}
+                  className={`rounded-xl px-1.5 sm:px-2 py-1.5 transition-all flex flex-col justify-between gap-1 overflow-hidden ${teamBoxClass}`}
                 >
-                  <div className="flex items-center justify-between gap-1 text-xs font-bold">
-                    <span className={`truncate ${isPartner ? 'text-sky-300' : 'text-pink-300'}`}>
-                      {pl.name}
+                  {/* Top Row: Avatar + Name + Skill */}
+                  <div className="flex items-center justify-center sm:justify-between gap-1 min-w-0 w-full">
+                    <div className="flex items-center gap-1 min-w-0">
+                      <PlayerAvatar player={pl} size="xs" active={isActive} />
+                      <span className={`text-[11px] sm:text-xs font-extrabold truncate ${plNameColor}`}>
+                        {pl.name}
+                      </span>
+                    </div>
+                    <span
+                      className={`text-[7.5px] sm:text-[8px] font-extrabold px-1 py-0.2 rounded border shrink-0 leading-tight ${skillBadgeLight}`}
+                    >
+                      {skillShort}
                     </span>
-                    {pl.bonusEarned && (
-                      <span className="text-[10px] font-mono-num text-amber-300 shrink-0">+100</span>
-                    )}
                   </div>
-                  <div className="flex items-center justify-between text-[11px] font-mono-num text-slate-400 mt-0.5">
-                    <span>{pl.inFoot ? t.footLabel : t.handLabel}</span>
-                    <span className="font-bold text-slate-200">{count}</span>
+
+                  {/* Bottom Row: Centered inside the bottom of the box (never overflows) */}
+                  <div className="flex items-center justify-center gap-1 w-full max-w-full overflow-hidden text-center font-mono-num text-[9px] sm:text-[10.5px] text-slate-800 leading-none">
+                    <span className="font-bold inline-flex items-center gap-0.5 shrink-0">
+                      {plOpened ? (
+                        <Check
+                          className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-emerald-800 shrink-0"
+                          aria-label={t.opened}
+                        />
+                      ) : (
+                        <Lock
+                          className="w-2.5 h-2.5 text-amber-800 shrink-0"
+                          aria-label={fr ? 'Pas ouvert' : 'Not opened'}
+                        />
+                      )}
+                      <span>{pl.inFoot ? t.footLabel : t.handLabel}</span>
+                    </span>
+                    <span className={`shrink-0 leading-none whitespace-nowrap tracking-tight ${counterClass}`}>
+                      {count}
+                      <span className={plOpened ? 'text-white/80 font-bold' : 'text-slate-600 font-semibold'}>
+                        ·{pl.personalDeck?.length ?? 0}
+                      </span>
+                      {pl.bonusEarned && (
+                        <span className={plOpened ? 'text-amber-200 font-extrabold ml-0.5' : 'text-amber-700 font-extrabold ml-0.5'}>
+                          +100
+                        </span>
+                      )}
+                    </span>
                   </div>
                 </div>
               );
             })}
           </div>
 
-          {/* Center Table: Stock / Discard + Opening & Canasta Progress */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-stretch">
-            <div className="lg:col-span-5 rounded-2xl bg-slate-950/45 border border-white/10 p-3 flex items-center justify-between gap-3">
-              {/* Stock Pile */}
-              <button
-                type="button"
-                onClick={handleDrawTwo}
-                disabled={!isHumanTurn || game.turnPhase !== 'DRAW'}
-                className={`flex items-center gap-3 p-2 rounded-xl border transition-all text-left flex-1 min-h-[76px] ${
-                  isHumanTurn && game.turnPhase === 'DRAW'
-                    ? 'bg-emerald-900/60 border-emerald-400/70 ring-2 ring-emerald-400/40 active:scale-95 cursor-pointer'
-                    : 'bg-slate-900/60 border-white/10 opacity-80 cursor-default'
-                }`}
-              >
-                <div className="w-11 h-[62px] rounded-lg bg-gradient-to-br from-sky-800 to-slate-900 border-2 border-slate-200/80 shadow-md flex items-center justify-center shrink-0">
-                  <Layers className="w-5 h-5 text-sky-200" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-xs font-extrabold text-white">{t.stock}</div>
-                  <div className="text-xs font-mono-num text-emerald-300 font-bold">
-                    {game.stock.length}
-                  </div>
-                  {isHumanTurn && game.turnPhase === 'DRAW' && (
-                    <div className="text-[10px] font-bold text-emerald-200 mt-0.5">+2</div>
-                  )}
-                </div>
-              </button>
+          {/* Full-Length Melds & Canastas Arena — Both Teams Fill Screen Lengthwise */}
+          <div className="flex-1 min-h-0 rounded-2xl bg-slate-950/45 border border-white/10 p-2 sm:p-2.5 flex flex-col gap-1.5">
+            <div className="shrink-0 flex flex-wrap items-center justify-between gap-1.5">
+              {/* 3-Way View Switcher: Both (Default) | Our Melds | Opp. Melds */}
+              <div className="flex items-center gap-1 p-0.5 bg-slate-900/90 rounded-xl border border-white/10">
+                <button
+                  type="button"
+                  onClick={() => setMeldTab('both')}
+                  className={`min-h-[30px] px-2.5 rounded-lg text-[11px] font-extrabold transition-colors cursor-pointer ${
+                    meldTab === 'both'
+                      ? 'bg-emerald-400 text-slate-950 shadow-sm'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  {t.bothMelds}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMeldTab('team1')}
+                  className={`min-h-[30px] px-2.5 rounded-lg text-[11px] font-extrabold transition-colors cursor-pointer ${
+                    meldTab === 'team1'
+                      ? 'bg-orange-300 text-slate-950 shadow-sm'
+                      : 'text-orange-200/80 hover:text-orange-100'
+                  }`}
+                >
+                  {t.yourMelds} ({team1SortedMelds.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMeldTab('team2')}
+                  className={`min-h-[30px] px-2.5 rounded-lg text-[11px] font-extrabold transition-colors cursor-pointer ${
+                    meldTab === 'team2'
+                      ? 'bg-purple-300 text-slate-950 shadow-sm'
+                      : 'text-purple-200/80 hover:text-purple-100'
+                  }`}
+                >
+                  {t.oppMelds} ({team2SortedMelds.length})
+                </button>
+              </div>
 
-              {/* Discard Pile */}
-              <button
-                type="button"
-                onClick={handleTakePile}
-                disabled={!isHumanTurn || game.turnPhase !== 'DRAW' || !pickupCheck.allowed}
-                className={`flex items-center gap-2.5 p-2 rounded-xl border transition-all text-left flex-1 min-h-[76px] ${
-                  isHumanTurn && game.turnPhase === 'DRAW' && pickupCheck.allowed
-                    ? 'bg-amber-900/50 border-amber-400 ring-2 ring-amber-400/50 active:scale-95 cursor-pointer'
-                    : 'bg-slate-900/60 border-white/10 cursor-default'
-                }`}
-              >
-                {topDiscard ? (
-                  <PlayingCard card={topDiscard} size="sm" />
-                ) : (
-                  <div className="w-10 h-14 rounded-lg border border-dashed border-slate-600 flex items-center justify-center text-[10px] text-slate-500">
-                    0
-                  </div>
-                )}
-                <div className="min-w-0">
-                  <div className="text-xs font-extrabold text-white truncate">{t.discard}</div>
-                  <div className="text-xs font-mono-num text-amber-300 font-bold">
-                    {game.discardPile.length}
-                  </div>
-                  {game.pileBlocked && (
-                    <div className="text-[10px] font-bold text-rose-400 truncate">{t.blocked}</div>
-                  )}
-                </div>
-              </button>
+              {/* Compact Always-Visible Canasta Score Comparison */}
+              <div className="flex items-center gap-1.5 font-mono-num text-[10px]">
+                <span className="px-1.5 py-0.5 rounded bg-orange-200/95 border border-orange-400 text-orange-950 font-extrabold shadow-xs">
+                  {t.usShort} P:{team1Canastas.pure}/3 I:{team1Canastas.impure}/3
+                </span>
+                <span className="px-1.5 py-0.5 rounded bg-purple-200/95 border border-purple-400 text-purple-950 font-extrabold shadow-xs">
+                  {t.themShort} P:{team2Canastas.pure}/3 I:{team2Canastas.impure}/3
+                </span>
+              </div>
             </div>
 
-            {/* Melds & Threshold Status Panel */}
-            <div className="lg:col-span-7 rounded-2xl bg-slate-950/45 border border-white/10 p-3 flex flex-col gap-2">
-              <div className="flex items-center justify-between gap-2">
-                {/* Segmented Team Melds Switcher */}
-                <div className="flex items-center gap-1 p-1 bg-slate-900/90 rounded-xl border border-white/10">
-                  <button
-                    type="button"
-                    onClick={() => setMeldTab('team1')}
-                    className={`min-h-[34px] px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                      meldTab === 'team1'
-                        ? 'bg-sky-500 text-slate-950'
-                        : 'text-slate-300 hover:text-white'
-                    }`}
-                  >
-                    {t.yourMelds} ({game.teamMelds.team1.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMeldTab('team2')}
-                    className={`min-h-[34px] px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                      meldTab === 'team2'
-                        ? 'bg-pink-500 text-slate-950'
-                        : 'text-slate-300 hover:text-white'
-                    }`}
-                  >
-                    {t.oppMelds} ({game.teamMelds.team2.length})
-                  </button>
-                </div>
+            {/* Side-by-Side Square Team Meld Boxes (Both) or Full-Height Single Team View */}
+            {meldTab === 'both' ? (
+              <div className="flex-1 min-h-0 grid grid-cols-2 gap-1.5 sm:gap-2">
+                {renderTeamMeldsBlock('team1', true)}
+                {renderTeamMeldsBlock('team2', true)}
+              </div>
+            ) : (
+              <div className="flex-1 min-h-0 flex flex-col">
+                {meldTab === 'team1'
+                  ? renderTeamMeldsBlock('team1', false)
+                  : renderTeamMeldsBlock('team2', false)}
+              </div>
+            )}
+          </div>
 
-                {/* Threshold & Sortie Readiness */}
-                <div className="text-right text-[11px] font-mono-num leading-tight">
-                  {meldTab === 'team1' ? (
-                    <>
-                      <div className={game.teamOpened.team1 ? 'text-emerald-300 font-bold' : 'text-amber-300 font-bold'}>
-                        {game.teamOpened.team1
-                          ? `${t.opened} ✓`
-                          : `${t.threshold}: ${team1Threshold} pts`}
-                      </div>
-                      <div className={team1ReadyToGoOut ? 'text-emerald-300' : 'text-slate-400'}>
-                        P:{team1Canastas.pure}/1 · I:{team1Canastas.impure}/1
-                      </div>
-                    </>
+          {/* Toggle Handle Bar right below Melds — Hidden during post-round table review */}
+          {game.status !== 'ROUND_SUMMARY' && game.status !== 'GAME_OVER' && (
+          <div className="shrink-0 flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setStatusStripCollapsed((v) => !v)}
+              aria-expanded={!statusStripCollapsed}
+              className={`flex-1 min-w-0 flex items-center justify-between gap-2 py-1 px-2.5 rounded-xl border text-[11px] font-extrabold transition-all cursor-pointer active:scale-[0.99] ${
+                statusStripCollapsed
+                  ? 'bg-slate-900/95 hover:bg-slate-800 border-emerald-400/40 text-slate-100'
+                  : 'bg-slate-900/85 hover:bg-slate-800 border-white/15 text-slate-200'
+              }`}
+            >
+              <span className="inline-flex items-center gap-1 min-w-0 truncate">
+                {statusStripCollapsed ? (
+                  <ChevronDown className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                ) : (
+                  <ChevronUp className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                )}
+                {statusStripCollapsed ? (
+                  <span className="truncate">
+                    {feedbackMsg ? (
+                      <span className="text-amber-300">{feedbackMsg}</span>
+                    ) : isHumanTurn ? (
+                      <span className="text-emerald-300">
+                        {game.turnPhase === 'DRAW' ? t.yourTurnDraw : t.yourTurnPlay}
+                      </span>
+                    ) : (
+                      <span>
+                        <span className="text-emerald-400">{currentPlayer?.name}</span>{' '}
+                        <span className="text-slate-300">
+                          {botPaused ? t.pausedTag : t.waitingFor}
+                        </span>
+                      </span>
+                    )}
+                  </span>
+                ) : (
+                  <span className="truncate">
+                    {lang === 'fr'
+                      ? 'Masquer infos & défausse · Voir melds'
+                      : lang === 'es'
+                        ? 'Ocultar estado y descarte · Ver melds'
+                        : lang === 'de'
+                          ? 'Info & Ablage ausblenden · Melds'
+                          : lang === 'it'
+                            ? 'Nascondi info e scarti · Vedi melds'
+                            : 'Hide Info & Discard · More Melds'}
+                  </span>
+                )}
+              </span>
+
+              <span className="inline-flex items-center gap-1.5 shrink-0 font-mono-num text-[10px]">
+                {statusStripCollapsed && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded-md border ${
+                      !personalDecksRemaining && isHumanTurn && game.turnPhase === 'DRAW' && pickupCheck.allowed
+                        ? 'bg-amber-500/25 border-amber-400 text-amber-200'
+                        : 'bg-slate-800/90 border-white/10 text-amber-300'
+                    }`}
+                  >
+                    {t.discard}: {topDiscard ? `${formatCardShort(topDiscard)} · ` : ''}
+                    {game.discardPile.length}
+                  </span>
+                )}
+                <span className="text-emerald-300 text-[10px]">
+                  {statusStripCollapsed
+                    ? fr
+                      ? 'Afficher'
+                      : 'Show'
+                    : fr
+                      ? 'Réduire'
+                      : 'Hide'}
+                </span>
+              </span>
+            </button>
+
+            {statusStripCollapsed && !isHumanTurn && (
+              <button
+                type="button"
+                onClick={() => setBotPaused((v) => !v)}
+                className={`min-h-[28px] px-2 rounded-xl text-[11px] font-extrabold flex items-center gap-1 shrink-0 cursor-pointer transition-all ${
+                  botPaused
+                    ? 'bg-emerald-500 text-slate-950'
+                    : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-white/10'
+                }`}
+                aria-label={botPaused ? t.resumeBtn : t.pauseBtn}
+              >
+                {botPaused ? <Play className="w-3 h-3 fill-current" /> : <Pause className="w-3 h-3" />}
+              </button>
+            )}
+          </div>
+          )}
+
+          {/* Compact Live Turn Status + Discard Pile Strip (toggled up/down independently of your Hand) */}
+          {!statusStripCollapsed && game.status !== 'ROUND_SUMMARY' && game.status !== 'GAME_OVER' && (
+            <div className="shrink-0 rounded-xl bg-slate-950/75 border border-white/15 px-2.5 py-1 flex items-center justify-between gap-2 text-xs">
+              {/* Live Turn & Readable Play-by-Play */}
+              <div className="min-w-0 space-y-0.5 flex-1">
+                <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0">
+                  {feedbackMsg ? (
+                    <span className="text-amber-300 font-bold text-[11px] sm:text-xs leading-tight">{feedbackMsg}</span>
+                  ) : isHumanTurn ? (
+                    <span className="text-emerald-300 font-bold text-[11px] sm:text-xs leading-tight">
+                      {game.turnPhase === 'DRAW' ? t.yourTurnDraw : t.yourTurnPlay}
+                    </span>
                   ) : (
-                    <>
-                      <div className={game.teamOpened.team2 ? 'text-emerald-300 font-bold' : 'text-amber-300 font-bold'}>
-                        {game.teamOpened.team2
-                          ? `${t.opened} ✓`
-                          : `${t.threshold}: ${team2Threshold} pts`}
-                      </div>
-                      <div className="text-slate-400">
-                        P:{team2Canastas.pure} · I:{team2Canastas.impure}
-                      </div>
-                    </>
+                    <span className="font-bold text-[11px] sm:text-xs leading-tight">
+                      <span className="text-emerald-400">{currentPlayer?.name}</span>{' '}
+                      <span className="text-slate-300">
+                        {botPaused ? t.pausedTag : t.waitingFor}
+                      </span>
+                    </span>
                   )}
+                  {humanPlayer?.inFoot && (
+                    <span
+                      className={`text-[10px] font-mono-num font-bold leading-tight ${
+                        team1ReadyToGoOut ? 'text-emerald-300' : 'text-amber-300'
+                      }`}
+                    >
+                      · {team1ReadyToGoOut ? t.readyToGoOut : t.needCanastas}
+                    </span>
+                  )}
+                </div>
+                <div className="text-[10.5px] text-slate-300 leading-tight truncate">
+                  {fr ? game.lastActionTextFr : game.lastActionText}
+                </div>
+                <div className="flex items-center gap-x-2 text-[9.5px] text-slate-400 leading-tight truncate">
+                  <span className="truncate">
+                    {t.nowPlaying}: <strong className="text-emerald-400">{nowPlayingName}</strong>
+                  </span>
+                  <span className="truncate">
+                    {t.lastDiscardedBy}{' '}
+                    <strong className={lastDiscardNameColor}>{lastDiscardName}</strong>
+                  </span>
                 </div>
               </div>
 
-              {/* Melds Grid */}
-              {activeMelds.length === 0 ? (
-                <div className="flex-1 min-h-[68px] flex items-center justify-center text-xs text-slate-400 border border-dashed border-white/10 rounded-xl px-3 text-center">
-                  {meldTab === 'team1'
-                    ? game.teamOpened.team1
-                      ? fr ? 'Aucun étalement.' : 'No melds yet.'
-                      : fr
-                        ? `Descendez avec au moins ${team1Threshold} pts.`
-                        : `Open by melding ${team1Threshold}+ pts.`
-                    : fr
-                      ? 'Aucun étalement adverse.'
-                      : 'Opponents have not melded yet.'}
-                </div>
-              ) : (
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-[168px] overflow-y-auto pr-0.5">
-                  {activeMelds.map((meld: Meld) => {
-                    const extendAllowed =
-                      meldTab === 'team1' &&
-                      isHumanTurn &&
-                      game.turnPhase === 'PLAY' &&
-                      game.teamOpened.team1 &&
-                      selectedCards.length > 0 &&
-                      canAddCardsToMeld(selectedCards, meld);
+              <div className="flex items-center gap-1.5 shrink-0">
+                {!isHumanTurn && (
+                  <button
+                    type="button"
+                    onClick={() => setBotPaused((v) => !v)}
+                    className={`min-h-[32px] px-2 rounded-lg text-[11px] font-extrabold flex items-center gap-1 shrink-0 cursor-pointer transition-all ${
+                      botPaused
+                        ? 'bg-emerald-500 text-slate-950'
+                        : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-white/10'
+                    }`}
+                  >
+                    {botPaused ? <Play className="w-3.5 h-3.5 fill-current" /> : <Pause className="w-3.5 h-3.5" />}
+                    <span className="hidden sm:inline">{botPaused ? t.resumeBtn : t.pauseBtn}</span>
+                  </button>
+                )}
 
-                    return (
-                      <MeldGroup
-                        key={meld.id}
-                        meld={meld}
-                        canExtend={extendAllowed}
-                        onExtend={handleExtendMeld}
-                        lang={lang}
-                      />
-                    );
-                  })}
-                </div>
-              )}
+                {/* Compact Discard Pile Button */}
+                <button
+                  type="button"
+                  onClick={handleTakePile}
+                  className={`flex items-center gap-1.5 px-1.5 py-1 rounded-xl border transition-all text-left shrink-0 ${
+                    !personalDecksRemaining && isHumanTurn && game.turnPhase === 'DRAW' && pickupCheck.allowed
+                      ? 'bg-amber-900/60 border-amber-400 ring-2 ring-amber-400/50 active:scale-95 cursor-pointer'
+                      : 'bg-slate-900/75 border-white/10 cursor-pointer hover:border-white/25'
+                  }`}
+                >
+                  {topDiscard ? (
+                    <PlayingCard card={topDiscard} size="sm" />
+                  ) : (
+                    <div className="w-8 h-11 rounded-lg border border-dashed border-slate-600 flex items-center justify-center text-[10px] text-slate-500">
+                      0
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <div className="text-[10.5px] font-extrabold text-white leading-tight">{t.discard}</div>
+                    <div className="text-[11px] font-mono-num text-amber-300 font-bold leading-tight">
+                      {game.discardPile.length}
+                    </div>
+                    {personalDecksRemaining ? (
+                      <div className="text-[8.5px] font-semibold text-slate-400 leading-tight">
+                        {t.notInPlay}
+                      </div>
+                    ) : game.pileBlocked ? (
+                      <div className="text-[8.5px] font-bold text-rose-400 leading-tight">{t.blocked}</div>
+                    ) : (
+                      <div className="text-[8.5px] font-bold text-amber-300 leading-tight">
+                        {fr ? 'En jeu' : 'In play'}
+                      </div>
+                    )}
+                  </div>
+                </button>
+              </div>
             </div>
-          </div>
+          )}
 
-          {/* Live Turn & Action Narration */}
-          <div className="rounded-xl bg-slate-950/60 border border-white/10 px-3 py-2 flex items-center justify-between gap-2 text-xs">
-            <span className="font-medium text-slate-200 truncate">
-              {feedbackMsg ? (
-                <span className="text-amber-300 font-bold">{feedbackMsg}</span>
-              ) : isHumanTurn ? (
-                <span className="text-emerald-300 font-bold">
-                  {game.turnPhase === 'DRAW' ? t.yourTurnDraw : t.yourTurnPlay}
-                </span>
-              ) : (
-                <span className="text-slate-300">
-                  <strong className="text-amber-300">{currentPlayer?.name}</strong> {t.waitingFor}
-                  {' · '}
-                  <span className="text-slate-400">
-                    {fr ? game.lastActionTextFr : game.lastActionText}
-                  </span>
-                </span>
-              )}
-            </span>
-
-            {humanPlayer?.inFoot && (
-              <span
-                className={`text-[11px] font-mono-num font-bold shrink-0 ${
-                  team1ReadyToGoOut ? 'text-emerald-300' : 'text-amber-300'
-                }`}
-              >
-                {team1ReadyToGoOut ? t.readyToGoOut : t.needCanastas}
-              </span>
-            )}
-          </div>
         </div>
       </main>
 
-      {/* Bottom Natural Thumb Zone: Your Hand / Foot + Action Bar */}
-      <section className="shrink-0 bg-slate-950/92 backdrop-blur-md border-t border-white/15 px-3 pt-2 pb-[max(0.65rem,env(safe-area-inset-bottom))]">
-        <div className="max-w-5xl mx-auto space-y-2">
-          {/* Hand Header Controls */}
-          <div className="flex items-center justify-between gap-2 text-xs">
-            <div className="flex items-center gap-2 font-mono-num">
-              <span className="font-bold text-white">
+      {/* Bottom Natural Thumb Zone: Post-Round Review Banner OR Always-Visible Hand + Dynamic Right Slot */}
+      <section className="shrink-0 bg-slate-950/92 backdrop-blur-md border-t border-white/15 px-2.5 sm:px-3 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+        {game.status === 'ROUND_SUMMARY' || game.status === 'GAME_OVER' ? (
+          (() => {
+            const lastRecord =
+              game.roundHistory.length > 0
+                ? game.roundHistory[game.roundHistory.length - 1]
+                : null;
+            const finisherPlayer =
+              lastRecord && lastRecord.wentOutPlayerName !== '—'
+                ? game.players.find((pl) => pl.name === lastRecord.wentOutPlayerName)
+                : undefined;
+            const finisherTeamId = lastRecord?.wentOutTeamId ?? finisherPlayer?.teamId ?? null;
+            const finishMessage = fr
+              ? lastRecord?.finishSummaryFr || game.lastActionTextFr
+              : lastRecord?.finishSummaryEn || game.lastActionText;
+            const cardAccentClass =
+              finisherTeamId === 'team1'
+                ? 'bg-orange-950/70 border-orange-400/70'
+                : finisherTeamId === 'team2'
+                  ? 'bg-purple-950/70 border-purple-400/70'
+                  : 'bg-amber-950/65 border-amber-400/60';
+            const teamPillClass =
+              finisherTeamId === 'team1'
+                ? 'bg-orange-300 text-orange-950'
+                : finisherTeamId === 'team2'
+                  ? 'bg-purple-300 text-purple-950'
+                  : 'bg-amber-300 text-amber-950';
+            const teamPillLabel =
+              finisherTeamId === 'team1'
+                ? game.teamNames?.team1?.trim() || t.youTeam
+                : finisherTeamId === 'team2'
+                  ? game.teamNames?.team2?.trim() || t.oppTeam
+                  : fr
+                    ? 'Paquets épuisés'
+                    : 'Decks Exhausted';
+
+            return (
+              <div
+                className={`max-w-6xl mx-auto rounded-2xl border-2 p-3 space-y-2.5 shadow-xl ${cardAccentClass}`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    {finisherPlayer ? (
+                      <PlayerAvatar player={finisherPlayer} size="sm" active />
+                    ) : (
+                      <div className="w-9 h-9 rounded-full bg-amber-400/20 border border-amber-300/60 flex items-center justify-center shrink-0">
+                        <Trophy className="w-4 h-4 text-amber-300" />
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-display text-sm sm:text-base font-extrabold text-white leading-tight">
+                          {game.status === 'GAME_OVER'
+                            ? fr
+                              ? `Partie terminée · Manche ${game.roundNumber}`
+                              : `Match Finished · Round ${game.roundNumber}`
+                            : fr
+                              ? `Manche ${game.roundNumber} terminée`
+                              : `Round ${game.roundNumber} Finished`}
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded-md text-[10px] font-extrabold leading-none ${teamPillClass}`}
+                        >
+                          {teamPillLabel}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-100 leading-snug mt-0.5">
+                        {finishMessage}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setTableViewOpen(true)}
+                    className="min-h-[44px] px-3 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-white/15 text-slate-100 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer shrink-0 transition-all"
+                  >
+                    <Eye className="w-4 h-4 text-sky-300" />
+                    <span>{fr ? 'Toutes cartes' : 'Full Table'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRoundStatsModalOpen(true)}
+                    className="flex-1 min-h-[44px] px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 active:scale-[0.98] text-slate-950 font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-lg shadow-emerald-950/60 cursor-pointer transition-all"
+                  >
+                    <BarChart3 className="w-4 h-4 shrink-0" />
+                    <span>
+                      {lang === 'fr'
+                        ? 'Voir les statistiques de la manche'
+                        : lang === 'es'
+                          ? 'Ver estadísticas de la ronda'
+                          : lang === 'de'
+                            ? 'Rundenstatistik anzeigen'
+                            : lang === 'it'
+                              ? 'Vedi statistiche del round'
+                              : 'View Round Statistics'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            );
+          })()
+        ) : (
+        <div className="max-w-6xl mx-auto space-y-1.5">
+          {/* Hand Header Controls — Single Compact Row on iPhone */}
+          <div className="flex items-center justify-between gap-1.5 text-xs">
+            <div className="flex items-center gap-1.5 font-mono-num min-w-0">
+              {humanPlayer && (
+                <PlayerAvatar player={humanPlayer} size="xs" active={isHumanTurn} />
+              )}
+              <span className="font-bold text-white truncate text-[11px] sm:text-xs">
+                {humanPlayer?.name && (
+                  <>
+                    <span
+                      className={`font-extrabold ${getPlayerNameColorClass(
+                        resolvePlayerGender(humanPlayer, customPlayers),
+                        isHumanTurn
+                      )}`}
+                    >
+                      {humanPlayer.name}
+                    </span>
+                    {' · '}
+                  </>
+                )}
                 {humanPlayer?.inFoot ? t.footLabel : t.handLabel} ({humanActiveCards.length})
               </span>
+              {!humanHasOpened && (
+                <span className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded bg-amber-400/20 border border-amber-400/50 text-[9.5px] font-extrabold text-amber-300 shrink-0">
+                  <Lock className="w-2.5 h-2.5" />
+                  {team1Threshold}
+                </span>
+              )}
               {humanPlayer?.bonusEarned && (
-                <span className="text-amber-300 font-bold">+100 Bonus</span>
+                <span className="text-amber-300 font-bold text-[10.5px] shrink-0">+100</span>
               )}
               {selectedCards.length > 0 && (
-                <span className="text-emerald-300 font-bold">
-                  · {selectedCards.length} ({selectedPoints} pts)
+                <span className="text-emerald-300 font-bold text-[10.5px] shrink-0">
+                  · {selectedCards.length} ({selectedPoints})
                 </span>
               )}
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1 flex-nowrap shrink-0">
+              {isHumanTurn && (
+                <button
+                  type="button"
+                  onClick={handleRequestHint}
+                  className={`min-h-[30px] px-2 rounded-lg text-[11px] font-extrabold flex items-center gap-1 cursor-pointer transition-colors shrink-0 ${
+                    activeHint
+                      ? 'bg-sky-400 text-slate-950'
+                      : 'bg-sky-500/20 border border-sky-400/50 hover:bg-sky-500/30 text-sky-200'
+                  }`}
+                >
+                  <Lightbulb className="w-3 h-3" />
+                  {t.hintBtn}
+                </button>
+              )}
+              {isHumanTurn &&
+                game.turnPhase === 'PLAY' &&
+                humanPlayer?.inFoot &&
+                team1ReadyToGoOut &&
+                humanGoOutApproved === null && (
+                  <button
+                    type="button"
+                    onClick={() => handleAskPartnerToFinish()}
+                    className="min-h-[30px] px-2 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-[11px] font-extrabold flex items-center gap-1 cursor-pointer shrink-0"
+                  >
+                    <MessageCircleQuestion className="w-3 h-3" />
+                    <span className="hidden sm:inline">{fr ? `Demander ${partnerPlayer?.name}` : `Ask ${partnerPlayer?.name}`}</span>
+                    <span className="sm:hidden">{fr ? 'Finir?' : 'Ask'}</span>
+                  </button>
+                )}
+              {humanGoOutApproved === true && isHumanTurn && (
+                <span className="px-1.5 py-0.5 rounded-lg bg-emerald-500/20 border border-emerald-400/50 text-[10px] font-bold text-emerald-300 shrink-0">
+                  {fr ? `${partnerPlayer?.name}: Oui ✓` : `${partnerPlayer?.name}: Yes ✓`}
+                </span>
+              )}
               {selectedIds.length > 0 && (
                 <button
                   type="button"
                   onClick={() => setSelectedIds([])}
-                  className="min-h-[34px] px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 cursor-pointer"
+                  className="min-h-[30px] px-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-bold text-slate-200 cursor-pointer shrink-0"
                 >
                   {t.clearSel}
                 </button>
               )}
               <button
                 type="button"
-                onClick={() => setSortMode((m) => (m === 'rank' ? 'suit' : 'rank'))}
-                className="min-h-[34px] px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 flex items-center gap-1 cursor-pointer"
+                onClick={() => setSortMode((m) => (m === 'asc' ? 'desc' : 'asc'))}
+                className="min-h-[30px] px-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-bold text-slate-200 flex items-center gap-1 cursor-pointer shrink-0"
               >
-                <ArrowUpDown className="w-3.5 h-3.5 text-sky-300" />
-                {sortMode === 'rank' ? t.sortRank : t.sortSuit}
+                <ArrowUpDown className="w-3 h-3 text-sky-300" />
+                {sortMode === 'asc' ? t.sortRankAsc : t.sortRankDesc}
               </button>
             </div>
           </div>
 
-          {/* Fanned / Overlapping Touch Card Row */}
-          <div className="flex items-end overflow-x-auto no-scrollbar pt-4 pb-1 px-1 min-h-[104px] sm:min-h-[114px]">
-            {humanActiveCards.map((card, index) => (
-              <PlayingCard
-                key={card.id}
-                card={card}
-                overlap={index > 0}
-                selected={selectedIds.includes(card.id)}
-                onClick={() => toggleCardSelect(card.id)}
-                size="lg"
-              />
-            ))}
-          </div>
-
-          {/* Thumb Action Bar (>= 48px primary touch targets) */}
-          <div className="grid grid-cols-2 gap-2.5">
-            {!isHumanTurn ? (
-              <div className="col-span-2 min-h-[48px] rounded-xl bg-slate-900 border border-white/10 flex items-center justify-center text-xs font-bold text-slate-400">
-                {currentPlayer?.name} {t.waitingFor}
+          {/* Strategic Hint Panel (best score & strategy advice for current hand) */}
+          {activeHint && isHumanTurn && (
+            <div className="rounded-xl bg-sky-950/90 border border-sky-400/60 px-3 py-2 flex items-start justify-between gap-2.5 text-xs">
+              <div className="flex items-start gap-2 min-w-0">
+                <Lightbulb className="w-4 h-4 text-sky-300 shrink-0 mt-0.5" />
+                <div className="min-w-0">
+                  <div className="font-extrabold text-sky-200 leading-tight">
+                    {fr ? activeHint.titleFr : activeHint.titleEn}
+                  </div>
+                  <div className="text-[11px] text-slate-200 leading-snug mt-0.5">
+                    {fr ? activeHint.detailFr : activeHint.detailEn}
+                  </div>
+                </div>
               </div>
-            ) : game.turnPhase === 'DRAW' ? (
-              <>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {activeHint.cardIds.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleSelectHintCards}
+                    className="min-h-[32px] px-2.5 rounded-lg bg-sky-400 hover:bg-sky-300 text-slate-950 font-extrabold text-[11px] cursor-pointer"
+                  >
+                    {fr ? 'Sélectionner' : 'Select'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setActiveHint(null)}
+                  className="min-h-[32px] min-w-[32px] rounded-lg bg-white/10 hover:bg-white/20 text-slate-200 flex items-center justify-center cursor-pointer"
+                  aria-label="Close hint"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Optional one-tap Reset Wilds link only if user manually dragged a wild beside a card */}
+          {isHumanTurn &&
+            game.turnPhase === 'PLAY' &&
+            Object.keys(wildPairings).some((id) => humanActiveCards.some((c) => c.id === id)) && (
+              <div className="flex justify-end px-1">
+                <button
+                  type="button"
+                  onClick={() => setWildPairings({})}
+                  className="text-[10px] text-amber-300 font-bold underline cursor-pointer"
+                >
+                  {fr ? 'Réinitialiser wilds' : 'Reset wilds'}
+                </button>
+              </div>
+            )}
+
+          {/* Fanned Touch Card Row + Bottom-Right Dynamic Slot (Deck/Draw ↔ Stacked Meld/Undo/Discard) */}
+          <div className="flex items-end gap-2">
+            <div className="flex-1 min-w-0 flex items-end overflow-x-auto no-scrollbar pt-3 pb-0.5 px-1 min-h-[96px] sm:min-h-[108px]">
+              {humanActiveCards.map((card, index) => {
+                const wild = isWildCard(card);
+                const pairedRank = wild ? wildPairings[card.id] : undefined;
+                const isDropTarget = Boolean(
+                  handWildDrag && !wild && !isThreeCard(card) && handWildDrag.overRank === card.rank
+                );
+
+                return (
+                  <PlayingCard
+                    key={card.id}
+                    card={card}
+                    overlap={index > 0}
+                    selected={selectedIds.includes(card.id)}
+                    justDrawn={justDrawnIds.includes(card.id)}
+                    dataDropRank={!wild ? card.rank : undefined}
+                    pairedBadge={pairedRank ? `→${pairedRank}` : undefined}
+                    dropTargetActive={isDropTarget}
+                    isDragging={handWildDrag?.card.id === card.id}
+                    touchDragEnabled={wild && isHumanTurn && game.turnPhase === 'PLAY'}
+                    onPointerDown={
+                      wild && isHumanTurn && game.turnPhase === 'PLAY'
+                        ? (e) => handleHandWildPointerDown(card, e)
+                        : undefined
+                    }
+                    onClick={() => toggleCardSelect(card.id)}
+                    size="lg"
+                  />
+                );
+              })}
+            </div>
+
+            {/* Bottom-Right Dynamic Slot: Stacked Meld/Undo/Discard during PLAY; Deck/Draw otherwise */}
+            <div className="shrink-0 pb-0.5">
+              {isHumanTurn && game.turnPhase === 'PLAY' ? (
+                <div className="w-[78px] sm:w-[92px] h-[94px] sm:h-[102px] flex flex-col justify-between gap-1">
+                  {/* Top: Meld */}
+                  <button
+                    type="button"
+                    onClick={handleMeldSelected}
+                    disabled={selectedCards.length < 3 && !canOpenImpureBuilderFromPair}
+                    className={`flex-1 w-full px-1.5 rounded-lg font-extrabold text-[10.5px] sm:text-xs flex items-center justify-center leading-tight transition-all truncate ${
+                      canMeldNow
+                        ? 'bg-emerald-500 hover:bg-emerald-400 active:scale-95 text-slate-950 shadow-sm cursor-pointer'
+                        : selectedCards.length >= 3 || canOpenImpureBuilderFromPair
+                          ? 'bg-sky-500/85 hover:bg-sky-400 active:scale-95 text-slate-950 cursor-pointer'
+                          : 'bg-slate-800/85 text-slate-500 border border-white/10 cursor-not-allowed'
+                    }`}
+                  >
+                    <span className="truncate">
+                      {canOpenImpureBuilderFromPair && selectedCards.length === 2
+                        ? '+ Wild'
+                        : `${t.meldBtn}${selectedCards.length > 0 ? ` (${selectedPoints})` : ''}`}
+                    </span>
+                  </button>
+
+                  {/* Middle: Undo */}
+                  <button
+                    type="button"
+                    onClick={handleReturnLastTurnMelds}
+                    disabled={turnMeldHistory.length === 0}
+                    title={
+                      fr
+                        ? 'Annuler les dernières cartes placées à ce tour'
+                        : 'Undo last placed cards from this turn'
+                    }
+                    className={`flex-1 w-full px-1.5 rounded-lg font-extrabold text-[10.5px] sm:text-xs flex items-center justify-center gap-1 leading-tight transition-all ${
+                      turnMeldHistory.length > 0
+                        ? 'bg-amber-400 hover:bg-amber-300 active:scale-95 text-slate-950 shadow-sm cursor-pointer'
+                        : 'bg-slate-800/75 text-slate-500 border border-white/10 cursor-not-allowed'
+                    }`}
+                  >
+                    <Undo2 className="w-3 h-3 shrink-0" />
+                    <span className="truncate">
+                      {t.undoBtn}
+                      {turnMeldHistory.length > 0 ? ` (${turnMeldHistory.length})` : ''}
+                    </span>
+                  </button>
+
+                  {/* Bottom: Discard 1 (or Keep · End when at last foot card) */}
+                  {humanAtLastFootCard ? (
+                    <button
+                      type="button"
+                      onClick={handleKeepLastFootCardPass}
+                      className="flex-1 w-full px-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 active:scale-95 text-white font-extrabold text-[10px] sm:text-[11px] flex items-center justify-center leading-tight transition-all cursor-pointer truncate"
+                    >
+                      {fr ? 'Garder · Fin' : 'Keep · End'}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleDiscardSelected}
+                      disabled={selectedCards.length !== 1}
+                      className={`flex-1 w-full px-1.5 rounded-lg font-extrabold text-[10.5px] sm:text-xs flex items-center justify-center leading-tight transition-all truncate ${
+                        selectedCards.length === 1
+                          ? 'bg-slate-100 hover:bg-white active:scale-95 text-slate-950 shadow-sm cursor-pointer'
+                          : 'bg-slate-800/85 text-slate-500 border border-white/10 cursor-not-allowed'
+                      }`}
+                    >
+                      <span className="truncate">{t.discardBtn}</span>
+                    </button>
+                  )}
+                </div>
+              ) : isHumanTurn && game.turnPhase === 'DRAW' && !personalDecksRemaining ? (
+                /* Empty personal decks during DRAW phase: compact stacked Take Pile + Score Round */
+                <div className="w-[78px] sm:w-[92px] h-[94px] sm:h-[102px] flex flex-col justify-between gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleTakePile}
+                    disabled={!pickupCheck.allowed}
+                    className={`flex-1 w-full px-1.5 rounded-xl font-extrabold text-[10.5px] sm:text-xs flex flex-col items-center justify-center leading-tight transition-all ${
+                      pickupCheck.allowed
+                        ? 'bg-emerald-500 hover:bg-emerald-400 active:scale-95 text-slate-950 shadow-md cursor-pointer'
+                        : 'bg-slate-800/80 text-slate-500 border border-white/10 cursor-not-allowed'
+                    }`}
+                  >
+                    <span className="truncate max-w-full">{t.takePile}</span>
+                    <span className="font-mono-num text-[10px] opacity-85">({game.discardPile.length})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDrawTwo}
+                    className="flex-1 w-full px-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 active:scale-95 text-slate-950 font-extrabold text-[10.5px] sm:text-xs flex items-center justify-center gap-1 leading-tight shadow-md cursor-pointer"
+                  >
+                    <Sparkles className="w-3 h-3 shrink-0" />
+                    <span className="truncate">{fr ? 'Finir' : 'Score'}</span>
+                  </button>
+                </div>
+              ) : (
+                /* Personal Draw Pile — Displays bright "Draw" inside the deck during DRAW phase, calm Deck during bot turns */
                 <button
                   type="button"
                   onClick={handleDrawTwo}
-                  className="min-h-[48px] rounded-xl bg-emerald-500 hover:bg-emerald-400 active:scale-[0.98] text-slate-950 font-extrabold text-sm flex items-center justify-center gap-2 transition-all cursor-pointer"
-                >
-                  <Sparkles className="w-4 h-4" />
-                  {t.drawTwo}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleTakePile}
-                  disabled={!pickupCheck.allowed}
-                  className={`min-h-[48px] rounded-xl font-extrabold text-sm flex items-center justify-center gap-1.5 transition-all ${
-                    pickupCheck.allowed
-                      ? 'bg-amber-400 hover:bg-amber-300 active:scale-[0.98] text-slate-950 cursor-pointer'
-                      : 'bg-slate-800/80 text-slate-500 border border-white/5 cursor-not-allowed'
+                  disabled={!isHumanTurn || game.turnPhase !== 'DRAW'}
+                  aria-label={isHumanTurn && game.turnPhase === 'DRAW' ? t.drawTwo : t.stock}
+                  title={isHumanTurn && game.turnPhase === 'DRAW' ? t.drawTwo : t.stock}
+                  className={`relative w-[78px] sm:w-[92px] h-[94px] sm:h-[102px] rounded-xl border-2 flex flex-col items-center justify-center gap-0.5 transition-all shadow-lg ${
+                    isHumanTurn && game.turnPhase === 'DRAW'
+                      ? 'bg-gradient-to-br from-emerald-400 via-emerald-500 to-emerald-700 border-emerald-200 ring-2 ring-emerald-300/80 shadow-emerald-950/60 active:scale-95 cursor-pointer'
+                      : 'bg-gradient-to-br from-sky-900/90 to-slate-950 border-slate-400/60 opacity-85 cursor-default'
                   }`}
                 >
-                  {t.takePile} ({game.discardPile.length})
-                </button>
-              </>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  onClick={handleMeldSelected}
-                  disabled={selectedCards.length < 3}
-                  className={`min-h-[48px] rounded-xl font-extrabold text-sm flex items-center justify-center gap-1.5 transition-all ${
-                    canMeldNow
-                      ? 'bg-emerald-500 hover:bg-emerald-400 active:scale-[0.98] text-slate-950 cursor-pointer'
-                      : selectedCards.length >= 3
-                        ? 'bg-sky-500/80 hover:bg-sky-400 text-slate-950 cursor-pointer'
-                        : 'bg-slate-800/80 text-slate-500 border border-white/5 cursor-not-allowed'
-                  }`}
-                >
-                  {t.meldBtn} {selectedCards.length > 0 ? `(${selectedPoints})` : ''}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleDiscardSelected}
-                  disabled={selectedCards.length !== 1}
-                  className={`min-h-[48px] rounded-xl font-extrabold text-sm flex items-center justify-center gap-1.5 transition-all ${
-                    canGoOutByDiscard
-                      ? 'bg-amber-400 hover:bg-amber-300 active:scale-[0.98] text-slate-950 cursor-pointer'
-                      : selectedCards.length === 1
-                        ? 'bg-slate-100 hover:bg-white active:scale-[0.98] text-slate-950 cursor-pointer'
-                        : 'bg-slate-800/80 text-slate-500 border border-white/5 cursor-not-allowed'
-                  }`}
-                >
-                  {canGoOutByDiscard ? (
+                  {isHumanTurn && game.turnPhase === 'DRAW' && (
+                    <span className="absolute -top-2 -right-1.5 px-1.5 py-0.5 rounded-full bg-slate-950 border border-emerald-300 text-emerald-300 text-[10px] font-black font-mono-num shadow-md leading-none">
+                      +2
+                    </span>
+                  )}
+                  {isHumanTurn && game.turnPhase === 'DRAW' ? (
                     <>
-                      <Trophy className="w-4 h-4" />
-                      {t.goOutBtn}
+                      <Sparkles className="w-4 h-4 text-slate-950" />
+                      <span className="text-xs sm:text-sm font-black uppercase tracking-tight text-slate-950 leading-none">
+                        {lang === 'fr'
+                          ? 'Piocher'
+                          : lang === 'es'
+                            ? 'Robar'
+                            : lang === 'de'
+                              ? 'Ziehen'
+                              : lang === 'it'
+                                ? 'Pesca'
+                                : 'Draw'}
+                      </span>
+                      <span className="text-[11px] font-extrabold font-mono-num text-slate-950/85 leading-none mt-0.5">
+                        {humanPlayer?.personalDeck?.length ?? 0}
+                      </span>
                     </>
                   ) : (
-                    t.discardBtn
+                    <>
+                      <Layers className="w-4 h-4 sm:w-5 sm:h-5 text-sky-200" />
+                      <span className="text-base sm:text-lg font-extrabold font-mono-num text-white leading-none">
+                        {humanPlayer?.personalDeck?.length ?? 0}
+                      </span>
+                      <span className="text-[9.5px] font-extrabold text-sky-200/90 leading-tight text-center px-1 truncate max-w-full">
+                        {fr ? 'Paquet' : 'Deck'}
+                      </span>
+                    </>
                   )}
                 </button>
-              </>
-            )}
+              )}
+            </div>
           </div>
         </div>
+        )}
       </section>
 
       <RulesModal open={rulesOpen} onClose={() => setRulesOpen(false)} lang={lang} />
 
+      {/* Brief Auto-Dismissing Floating Red Action Notification (~3s) — Centered Mid-Screen */}
+      {visibleActionBanner && !ruleAlert && !footPopup && (
+        <div
+          className="fixed inset-x-0 top-1/2 -translate-y-1/2 z-40 flex justify-center px-3 pointer-events-none"
+          role="status"
+          aria-live="polite"
+        >
+          <div className="pointer-events-auto w-full max-w-lg rounded-xl bg-rose-600/95 border border-rose-300/80 shadow-xl shadow-rose-950/70 px-3 py-2 flex items-center justify-between gap-2 text-xs text-white backdrop-blur-sm">
+            <button
+              type="button"
+              onClick={openActionLog}
+              className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+            >
+              <span className="w-2 h-2 rounded-full bg-white animate-pulse shrink-0" />
+              <span className="font-bold truncate">
+                {fr ? visibleActionBanner.textFr : visibleActionBanner.textEn}
+              </span>
+              <span className="text-[10px] font-extrabold underline shrink-0 text-rose-100">
+                {fr ? 'Voir' : 'Inspect'}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={dismissActionBanner}
+              aria-label={t.closeLabel}
+              className="w-6 h-6 rounded-lg bg-black/20 hover:bg-black/35 flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Prominent Rule Violation Alert (e.g., Wild on Pure Canasta / Completed Canasta / Last-Card Discard) — Centered Mid-Screen */}
+      {ruleAlert && (
+        <div
+          className="fixed inset-x-0 top-1/2 -translate-y-1/2 z-50 flex justify-center px-4 pointer-events-none"
+          role="alert"
+        >
+          <div className="pointer-events-auto w-full max-w-md rounded-2xl bg-rose-950/95 border-2 border-rose-400 shadow-2xl p-4 flex items-start justify-between gap-3 text-white">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <AlertTriangle className="w-5 h-5 text-rose-300 shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <div className="text-xs font-extrabold uppercase tracking-wide text-rose-300">
+                  {ruleAlert.title}
+                </div>
+                <div className="text-xs sm:text-sm font-semibold text-white mt-0.5 leading-snug">
+                  {ruleAlert.message}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setRuleAlert(null)}
+              className="min-h-[36px] px-3 rounded-xl bg-rose-500 hover:bg-rose-400 text-white font-extrabold text-xs cursor-pointer shrink-0"
+            >
+              OK
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Teammate Asks YOU: Yes or No to Finish the Round */}
+      {game.pendingGoOutRequest && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/80 backdrop-blur-sm p-0 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md rounded-t-3xl sm:rounded-2xl bg-slate-900 border-2 border-amber-400/80 p-5 pb-8 sm:pb-5 text-slate-100 shadow-2xl space-y-4">
+            <div className="flex items-center gap-2.5">
+              <PlayerAvatar
+                player={game.players[game.pendingGoOutRequest.requesterIndex]}
+                name={game.pendingGoOutRequest.requesterName}
+                teamId="team1"
+                size="md"
+                active
+              />
+              <div>
+                <p className="text-xs font-bold text-amber-300">
+                  {fr ? 'Demande de fin de manche' : 'Finish Round Request'}
+                </p>
+                <h2 className="font-display text-xl font-bold text-white">
+                  {fr
+                    ? `${game.pendingGoOutRequest.requesterName} peut terminer !`
+                    : `${game.pendingGoOutRequest.requesterName} can finish the round!`}
+                </h2>
+              </div>
+            </div>
+
+            <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+              {fr
+                ? `${game.pendingGoOutRequest.requesterName} peut étaler ses dernières cartes (0 carte restante). Voulez-vous qu'${getPronouns(resolvePlayerGender(game.pendingGoOutRequest.requesterGender ?? game.pendingGoOutRequest.requesterName)).frSubj} termine la manche maintenant ?`
+                : `${game.pendingGoOutRequest.requesterName} can meld out ${getPronouns(resolvePlayerGender(game.pendingGoOutRequest.requesterGender ?? game.pendingGoOutRequest.requesterName)).pos} final cards with 0 cards left. Do you approve finishing the round now?`}
+            </p>
+
+            {humanPlayer && (
+              <div className="rounded-xl bg-slate-950/75 border border-white/10 p-3 text-xs font-mono-num flex items-center justify-between">
+                <span className="text-slate-300">
+                  {fr ? 'Vos cartes restantes :' : 'Your remaining cards:'}{' '}
+                  <strong className="text-white">
+                    {humanPlayer.hand.length + humanPlayer.foot.length}
+                  </strong>
+                </span>
+                <span className="text-rose-300 font-bold">
+                  -
+                  {humanPlayer.hand.reduce((s, c) => s + getUnmeldedCardPenalty(c), 0) +
+                    humanPlayer.foot.reduce((s, c) => s + getUnmeldedCardPenalty(c), 0)}{' '}
+                  pts
+                </span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => handleAnswerPartnerGoOut(true)}
+                className="min-h-[48px] rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-sm cursor-pointer transition-all"
+              >
+                {fr ? 'Oui — Terminer' : 'Yes — End Round'}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleAnswerPartnerGoOut(false)}
+                className="min-h-[48px] rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white font-bold text-sm cursor-pointer transition-all"
+              >
+                {fr ? 'Non — Continuer' : 'No — Keep Playing'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Partner Reply Modal when YOU Ask to Finish the Round */}
+      {partnerAskModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/80 backdrop-blur-sm p-0 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md rounded-t-3xl sm:rounded-2xl bg-slate-900 border border-slate-700 p-5 pb-8 sm:pb-5 text-slate-100 shadow-2xl space-y-4">
+            <h2 className="font-display text-xl font-bold text-white flex items-center gap-2">
+              <MessageCircleQuestion className="w-5 h-5 text-amber-300" />
+              {fr ? 'Réponse de votre partenaire' : 'Teammate Response'}
+            </h2>
+
+            <div
+              className={`rounded-xl p-3.5 border text-sm font-semibold ${
+                partnerAskModal.approved
+                  ? 'bg-emerald-950/70 border-emerald-500/50 text-emerald-200'
+                  : 'bg-rose-950/70 border-rose-500/50 text-rose-200'
+              }`}
+            >
+              {partnerAskModal.message}
+            </div>
+
+            {partnerAskModal.approved && (
+              <p className="text-xs text-slate-300">
+                {fr
+                  ? 'Étale tes dernières cartes sur vos Canastas (0 carte restante, jamais de wild sur une Canasta complète et jamais en défaussant la dernière carte).'
+                  : 'Play out all remaining cards onto melds/Canastas to finish with 0 cards left (no wilds on completed Canastas, and never discard your last card).'}
+              </p>
+            )}
+
+            <div className="grid grid-cols-1 gap-2">
+              {partnerAskModal.approved && partnerAskModal.pendingFinish ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const pending = partnerAskModal.pendingFinish!;
+                    setPartnerAskModal(null);
+                    if (pending.kind === 'meld') {
+                      executeHumanMeld(pending.mode, true);
+                    } else {
+                      handleExtendMeld(pending.meldId, true);
+                    }
+                  }}
+                  className="w-full min-h-[48px] rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-sm cursor-pointer transition-all"
+                >
+                  {fr ? 'Terminer la manche maintenant' : 'Finish Round Now'}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setPartnerAskModal(null)}
+                  className="w-full min-h-[48px] rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-sm cursor-pointer transition-all"
+                >
+                  OK
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Foot Pickup Popup Alert for Any Player — Centered Mid-Screen */}
+      {footPopup && (
+        <div
+          className="fixed inset-x-0 top-1/2 -translate-y-1/2 z-40 flex justify-center px-4 pointer-events-none"
+          role="status"
+        >
+          <div className="pointer-events-auto w-full max-w-md rounded-2xl bg-slate-900/95 border-2 border-amber-400 shadow-2xl p-3.5 flex items-center justify-between gap-3 text-slate-100">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <PlayerAvatar player={footPopup.player} size="sm" active />
+              <div className="min-w-0">
+                <div className="text-[11px] font-extrabold uppercase tracking-wide text-amber-300">
+                  {fr ? 'Pied de 11 cartes ramassé !' : '11-Card Foot Picked Up!'}
+                </div>
+                <div className="text-sm font-bold text-white truncate">
+                  <span
+                    className={getPlayerNameColorClass(
+                      resolvePlayerGender(footPopup.player, customPlayers),
+                      footPopup.player.id === currentPlayer?.id
+                    )}
+                  >
+                    {footPopup.playerName}
+                  </span>{' '}
+                  {footPopup.canContinue
+                    ? fr
+                      ? 'continue à jouer maintenant.'
+                      : 'continues playing this turn.'
+                    : fr
+                      ? 'jouera son Pied au prochain tour.'
+                      : `will play ${getPronouns(resolvePlayerGender(footPopup.player)).pos} Foot next turn.`}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setFootPopup(null)}
+              className="min-h-[36px] px-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs cursor-pointer shrink-0"
+            >
+              OK
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Choice Prompt: Start New Meld vs Add to Completed Canasta */}
+      {pendingMeldChoiceRanks && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/80 backdrop-blur-sm p-0 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md rounded-t-3xl sm:rounded-2xl bg-slate-900 border border-slate-700/80 p-5 pb-8 sm:pb-5 text-slate-100 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-2">
+              <h2 className="font-display text-xl font-bold text-white">
+                {fr ? 'Canasta déjà complétée' : 'Canasta Already Completed'}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setPendingMeldChoiceRanks(null)}
+                className="min-h-[36px] min-w-[36px] rounded-xl bg-slate-800 hover:bg-slate-700 flex items-center justify-center text-slate-300 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+              {fr
+                ? `Votre équipe a déjà une Canasta de ${pendingMeldChoiceRanks.join(', ')}. Voulez-vous commencer un nouveau jeu séparé ou les ajouter à la Canasta existante ?`
+                : `Your team already has a completed Canasta of ${pendingMeldChoiceRanks.join(', ')}. Do you want to start a brand-new meld or add these cards to the existing Canasta?`}
+            </p>
+            <div className="grid grid-cols-1 gap-2.5">
+              <button
+                type="button"
+                onClick={() => executeHumanMeld('new')}
+                className="w-full min-h-[48px] rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-sm cursor-pointer transition-all"
+              >
+                {fr ? 'Commencer un nouveau jeu' : 'Start New Meld'}
+              </button>
+              <button
+                type="button"
+                onClick={() => executeHumanMeld('extend')}
+                className="w-full min-h-[48px] rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white font-bold text-sm cursor-pointer transition-all"
+              >
+                {fr ? 'Ajouter à la Canasta existante' : 'Add to Existing Canasta'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Table Actions / Notifications Modal */}
+      {actionLogOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/80 backdrop-blur-sm p-0 sm:p-4"
+          onClick={() => setActionLogOpen(false)}
+          role="dialog"
+          aria-modal="true"
+        >
+          <div
+            className="w-full max-w-md max-h-[80dvh] overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-slate-900 border border-slate-700/80 p-5 pb-8 sm:pb-5 text-slate-100 shadow-2xl space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-display text-xl font-bold text-white flex items-center gap-2">
+                <Bell className="w-5 h-5 text-rose-400" />
+                {fr ? 'Actions sur la table' : 'Recent Table Actions'}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setActionLogOpen(false)}
+                className="min-h-[40px] min-w-[40px] rounded-xl bg-slate-800 hover:bg-slate-700 flex items-center justify-center text-slate-200 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {actionLog.length === 0 ? (
+              <div className="text-xs text-slate-400 py-6 text-center">
+                {fr ? 'Aucune action majeure enregistrée pour cette manche.' : 'No major table actions recorded yet this round.'}
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {actionLog.map((ev: TableActionEvent) => {
+                  const badge =
+                    ev.type === 'pure'
+                      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/50'
+                      : ev.type === 'impure'
+                        ? 'bg-amber-500/20 text-amber-300 border-amber-400/50'
+                        : ev.type === 'foot'
+                          ? 'bg-sky-500/20 text-sky-300 border-sky-400/50'
+                          : ev.type === 'open'
+                            ? 'bg-rose-500/20 text-rose-300 border-rose-400/50'
+                            : 'bg-slate-800 text-slate-300 border-slate-600';
+                  const tagText =
+                    ev.type === 'pure'
+                      ? 'PURE +500'
+                      : ev.type === 'impure'
+                        ? 'IMPURE +300'
+                        : ev.type === 'foot'
+                          ? fr ? 'PIED 11' : 'FOOT 11'
+                          : ev.type === 'open'
+                            ? fr ? 'OUVERT' : 'OPENED'
+                            : fr ? 'PILE' : 'PILE';
+                  return (
+                    <div
+                      key={ev.id}
+                      className="rounded-xl bg-slate-950/70 border border-white/10 px-3 py-2.5 flex items-center justify-between gap-2 text-xs"
+                    >
+                      <span className="text-slate-100 font-medium">
+                        {fr ? ev.textFr : ev.textEn}
+                      </span>
+                      <span className={`px-2 py-0.5 rounded-md border text-[10px] font-extrabold shrink-0 ${badge}`}>
+                        {tagText}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {tableViewOpen && (
+        <TableOverviewModal
+          game={game}
+          justDrawnIds={justDrawnIds}
+          selectedIds={selectedIds}
+          sortMode={sortMode}
+          lang={lang}
+          onClose={() => setTableViewOpen(false)}
+        />
+      )}
+
+      {game.status === 'CUT_DECK' && (
+        <CutDeckModal
+          roundNumber={game.roundNumber}
+          maxRounds={game.maxRounds}
+          personalDeckCount={game.players[0]?.personalDeck?.length ?? 67}
+          players={game.players}
+          botNames={game.players.slice(1).map((p) => p.name)}
+          cutResults={game.cutResults}
+          onShuffleDeck={handleShufflePersonalDeck}
+          onPerformCut={handlePerformCut}
+          onStartRound={handleStartAfterCut}
+          lang={lang}
+        />
+      )}
+
+      {impureBuilderOpen && isHumanTurn && game.turnPhase === 'PLAY' && (
+        <ImpureMeldBuilderModal
+          selectedNaturals={selectedCards.filter((c) => !isWildCard(c) && !isThreeCard(c))}
+          availableWilds={humanWildCardsInHand}
+          initialAssignments={Object.fromEntries(
+            Object.entries(wildPairings).filter(([id, r]) =>
+              selectedCards.some((c) => c.id === id) &&
+              selectedCards.some((c) => !isWildCard(c) && c.rank === r)
+            )
+          )}
+          isOpened={humanHasOpened}
+          openingThreshold={team1Threshold}
+          lang={lang}
+          onCancel={() => setImpureBuilderOpen(false)}
+          onConfirm={handleConfirmImpureBuilder}
+        />
+      )}
+
+      {/* Floating Ghost Wild Card While Dragging Inside Hand */}
+      {handWildDrag && (
+        <div
+          className="fixed z-[80] pointer-events-none -translate-x-1/2 -translate-y-1/2 rotate-3 scale-110 drop-shadow-2xl"
+          style={{ left: handWildDrag.x, top: handWildDrag.y }}
+        >
+          <PlayingCard card={handWildDrag.card} size="md" selected />
+        </div>
+      )}
+
+      {/* Quit Confirmation Modal (Quit Without Saving vs Save & Quit) */}
+      {quitConfirmOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
+          onClick={() => setQuitConfirmOpen(false)}
+          role="dialog"
+          aria-modal="true"
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl bg-slate-900 border border-slate-700/80 p-5 text-slate-100 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="space-y-1">
+                <h2 className="font-display text-xl font-bold text-white flex items-center gap-2">
+                  <LogOut className="w-5 h-5 text-rose-400" />
+                  {t.quitModalTitle}
+                </h2>
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  {t.quitModalDesc}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setQuitConfirmOpen(false)}
+                className="min-h-[36px] min-w-[36px] rounded-xl bg-slate-800 hover:bg-slate-700 flex items-center justify-center text-slate-300 cursor-pointer shrink-0"
+                aria-label={t.closeLabel}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={handleQuitWithoutSaving}
+                className="w-full min-h-[46px] rounded-xl bg-rose-600 hover:bg-rose-500 active:scale-[0.98] text-white font-extrabold text-sm flex items-center justify-center gap-2 cursor-pointer transition-all"
+              >
+                <LogOut className="w-4 h-4" />
+                {t.quitWithoutSaving}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSaveGame(true)}
+                className="w-full min-h-[46px] rounded-xl bg-emerald-500 hover:bg-emerald-400 active:scale-[0.98] text-slate-950 font-extrabold text-sm flex items-center justify-center gap-2 cursor-pointer transition-all"
+              >
+                <Save className="w-4 h-4" />
+                {t.saveAndExit}
+              </button>
+              <button
+                type="button"
+                onClick={() => setQuitConfirmOpen(false)}
+                className="w-full min-h-[42px] rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 font-bold text-xs cursor-pointer transition-all"
+              >
+                {t.keepPlaying}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {(game.status === 'ROUND_SUMMARY' || game.status === 'GAME_OVER') &&
+        roundStatsModalOpen &&
         game.roundHistory.length > 0 && (
           <RoundSummaryModal
             isGameOver={game.status === 'GAME_OVER'}
             roundRecord={game.roundHistory[game.roundHistory.length - 1]}
             team1Score={game.teamScores.team1}
             team2Score={game.teamScores.team2}
+            youTeamName={
+              game.teamNames?.team1?.trim()
+                ? `${game.teamNames.team1.trim()} (${game.players[0]?.name ?? 'Gilles'} & ${game.players[2]?.name ?? 'Johanne'})`
+                : `${game.players[0]?.name ?? 'Gilles'} & ${game.players[2]?.name ?? 'Johanne'}`
+            }
+            oppTeamName={
+              game.teamNames?.team2?.trim()
+                ? `${game.teamNames.team2.trim()} (${game.players[1]?.name ?? 'Alain'} & ${game.players[3]?.name ?? 'Moorea'})`
+                : `${game.players[1]?.name ?? 'Alain'} & ${game.players[3]?.name ?? 'Moorea'}`
+            }
             onNextRound={handleNextRound}
             onPlayAgain={startNewMatch}
+            onBackToTable={() => setRoundStatsModalOpen(false)}
             lang={lang}
           />
         )}

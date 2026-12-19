@@ -56,7 +56,8 @@ export default defineConfig(() => {
           skipWaiting: true,
           clientsClaim: true,
           cleanupOutdatedCaches: true,
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          globPatterns: ['**/*.{js,css,html,ico,png,webp,svg,woff,woff2}'],
+          globIgnores: ['assets/aistudio/**'],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
@@ -89,7 +90,10 @@ export default defineConfig(() => {
           ],
         },
         devOptions: {
-          enabled: true,
+          // vite-plugin-pwa's registerDevSW calls import.meta.hot.send(), which throws
+          // in @vite/client when HMR is disabled via DISABLE_HMR=true.
+          // Production builds always generate the full Workbox SW and manifest regardless.
+          enabled: process.env.DISABLE_HMR !== 'true',
           type: 'module',
         },
       }),
@@ -112,6 +116,9 @@ export default defineConfig(() => {
         },
       },
     ],
+    build: {
+      assetsInlineLimit: 16384,
+    },
     // Pre-bundle pre-installed React hook libraries at boot so lazy discovery
     // with HMR disabled cannot split React across mismatched .vite/deps hashes.
     optimizeDeps: {

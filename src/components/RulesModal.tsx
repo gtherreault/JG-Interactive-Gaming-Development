@@ -41,6 +41,11 @@ export const RulesModal: React.FC<RulesModalProps> = ({ open, onClose, lang }) =
           <h3 className="text-xs font-bold text-amber-400 tracking-wide">
             {fr ? 'Seuils de descente (selon pointage cumulatif)' : 'Opening Thresholds (by Cumulative Score)'}
           </h3>
+          <p className="text-xs text-slate-300">
+            {fr
+              ? 'Chaque joueur doit descendre individuellement à chaque manche en atteignant les points requis (selon le pointage de son équipe) avec au moins 1 jeu Pur et 1 jeu Impur, même si son partenaire a déjà ouvert.'
+              : 'Every player must open individually each round by meeting their team’s required points with at least 1 Pure meld and 1 Impure meld — even if their teammate has already opened.'}
+          </p>
           <div className="grid grid-cols-1 gap-1.5 text-sm font-mono-num">
             {[
               ['0 – 1 999 pts', '50 pts'],
@@ -75,17 +80,19 @@ export const RulesModal: React.FC<RulesModalProps> = ({ open, onClose, lang }) =
               <div className="font-mono-num font-bold text-white">+100 pts</div>
             </div>
             <div className="p-3 rounded-xl bg-slate-800/70 space-y-1">
-              <div className="font-bold text-amber-300">Bonus (+100 / joueur)</div>
-              <div className="text-slate-300">{fr ? 'Atteindre son Pied' : 'Reach your Foot'}</div>
+              <div className="font-bold text-amber-300">Bonus (+100 / {fr ? 'joueur' : 'player'})</div>
+              <div className="text-slate-300">{fr ? 'Couper pile 22 cartes' : 'Cut exact 22 cards'}</div>
             </div>
           </div>
 
           <div className="p-3 rounded-xl bg-emerald-950/60 border border-emerald-700/40 text-xs sm:text-sm">
-            <span className="font-bold text-emerald-300">Classique : </span>
+            <span className="font-bold text-emerald-300">
+              {fr ? 'Fin de manche (Classique) : ' : 'Round Completion (Minimum): '}
+            </span>
             <span className="text-slate-200">
               {fr
-                ? '3 Pure (1 500) + 3 Impure (900) + Sortie (100) = 2 500 pts.'
-                : '3 Pure (1,500) + 3 Impure (900) + Sortie (100) = 2,500 pts.'}
+                ? 'Minimum 3 Pure (1 500) + 3 Impure (900) + Sortie (100) = 2 500 pts.'
+                : 'Minimum 3 Pure (1,500) + 3 Impure (900) + Sortie (100) = 2,500 pts.'}
             </span>
           </div>
 
@@ -102,18 +109,18 @@ export const RulesModal: React.FC<RulesModalProps> = ({ open, onClose, lang }) =
           </h3>
           <p>
             {fr
-              ? '1. Chaque joueur reçoit 11 cartes en Main et 11 en Pied. Pigez 2 cartes ou prenez la pile de défausse si vous avez 2 cartes naturelles identiques à la carte du dessus.'
-              : '1. Each player starts with an 11-card Hand (Main) and 11-card Foot (Pied). Draw 2 cards or pick up the Discard Pile with a matching natural pair.'}
+              ? '1. Les 5 paquets sont séparés en 4 paquets personnels équilibrés (les cartes en trop sont réparties au hasard). Coupez 22 cartes (+100 pts si exact; ajusté sinon en 2 piles de 11). La pile gauche va à votre gauche (Main), la droite devient votre Pied, et chacun pige dans son propre paquet (aucune pioche centrale).'
+              : '1. All 5 decks split into 4 balanced personal decks (extra cards go randomly into the personal decks; there is no center stock). Cut 22 cards (+100 bonus if exact; adjusted otherwise into two 11-card piles). Left pile goes left (Hand), right becomes your Foot, and each player draws from their own personal deck.'}
           </p>
           <p>
             {fr
-              ? '2. Sélectionnez plusieurs cartes de même rang (ou plusieurs groupes d’un coup) et appuyez sur Étaler. Atteignez votre seuil de descente pour ouvrir votre équipe.'
-              : '2. Tap cards to select (you can select multiple ranks at once to meet your Opening Threshold) and tap Meld, or tap an existing team meld to add cards.'}
+              ? '2. Un jeu Pur n’accepte jamais de wild (7 cartes naturelles de même rang). Dans un jeu Impur, les wilds (2x?, Jx?) doivent toujours être moins nombreux que les cartes naturelles (jusqu’à 4 naturelles + 3 wilds). Une fois une Canasta complétée (7+), vous décidez si de nouvelles cartes créent un nouveau jeu ou s’ajoutent à l’ancien.'
+              : '2. A Pure meld can never receive a wild card (7 natural cards of the same rank only). In an Impure meld, wilds (shown as 2x?, Jx?) must stay fewer than naturals (up to 4 naturals + 3 wilds). Once a Canasta (7+) is complete, you choose whether new cards start a fresh meld or add to the completed one.'}
           </p>
           <p>
             {fr
-              ? '3. Videz votre Main pour prendre votre Pied (+100 Bonus). Pour faire la Sortie et terminer la manche, votre équipe doit avoir au moins 1 Pure et 1 Impure Canasta.'
-              : '3. Empty your Hand to pick up your Foot (+100 Bonus). Your team needs at least 1 Pure + 1 Impure Canasta before you can go out (Sortie).'}
+              ? '3. La défausse n’est jamais jouée tant que les paquets personnels ne sont pas épuisés. Pour finir une manche : demandez d’abord Oui/Non à votre partenaire, ayez 3 Pure + 3 Impure, et étalez toutes vos dernières cartes (0 carte en main — jamais de wild sur une Canasta complète et jamais en défaussant votre dernière carte).'
+              : '3. The discard pile is never played unless all personal decks are depleted. To finish a round: ask your teammate Yes/No first, have at least 3 Pure + 3 Impure Canastas, and meld out to 0 cards (never placing a wild on a completed Canasta and never discarding your last card to end the round).'}
           </p>
         </section>
       </div>

@@ -5,7 +5,14 @@ import { isThreeCard, isWildCard } from '../engine/canastaRules';
 interface PlayingCardProps {
   card: Card;
   selected?: boolean;
+  justDrawn?: boolean;
   onClick?: () => void;
+  onPointerDown?: (e: React.PointerEvent) => void;
+  dataDropRank?: string;
+  pairedBadge?: string;
+  dropTargetActive?: boolean;
+  isDragging?: boolean;
+  touchDragEnabled?: boolean;
   size?: 'sm' | 'md' | 'lg';
   overlap?: boolean;
   dimmed?: boolean;
@@ -22,7 +29,14 @@ const SUIT_SYMBOL: Record<Suit, string> = {
 export const PlayingCard: React.FC<PlayingCardProps> = ({
   card,
   selected = false,
+  justDrawn = false,
   onClick,
+  onPointerDown,
+  dataDropRank,
+  pairedBadge,
+  dropTargetActive = false,
+  isDragging = false,
+  touchDragEnabled = false,
   size = 'lg',
   overlap = false,
   dimmed = false,
@@ -57,15 +71,39 @@ export const PlayingCard: React.FC<PlayingCardProps> = ({
       ? 'bg-rose-50/95'
       : 'bg-[#FCFBF7]';
 
-  const borderStyle = selected
-    ? 'ring-2 ring-amber-400 border-amber-500 shadow-[0_10px_22px_rgba(251,191,36,0.35)]'
-    : 'border border-slate-300/90 shadow-md';
+  const borderStyle = dropTargetActive
+    ? 'ring-2 ring-emerald-400 border-emerald-400 shadow-[0_0_20px_rgba(52,211,153,0.55)]'
+    : selected
+      ? 'ring-2 ring-amber-400 border-amber-500 shadow-[0_10px_22px_rgba(251,191,36,0.35)]'
+      : justDrawn
+        ? 'ring-2 ring-emerald-400 border-emerald-500 shadow-[0_8px_18px_rgba(16,185,129,0.35)]'
+        : pairedBadge
+          ? 'ring-2 ring-emerald-300/80 border-emerald-400 shadow-md'
+          : 'border border-slate-300/90 shadow-md';
 
   const marginLeft = overlap ? (size === 'sm' ? '-ml-5' : '-ml-5 sm:-ml-6') : '';
 
   const sharedClassName = `relative shrink-0 select-none transition-transform duration-150 ease-out ${sizeClasses} ${bgSurface} ${borderStyle} ${marginLeft} ${
-    selected ? '-translate-y-3.5 z-20' : onClick ? 'hover:-translate-y-1' : ''
-  } ${dimmed ? 'opacity-60' : 'opacity-100'} ${onClick ? 'cursor-pointer active:scale-95' : 'cursor-default'}`;
+    touchDragEnabled ? 'touch-none' : ''
+  } ${
+    isDragging
+      ? 'opacity-30 scale-95'
+      : dropTargetActive
+        ? '-translate-y-2 z-20'
+        : selected
+          ? '-translate-y-3.5 z-20'
+          : justDrawn
+            ? '-translate-y-2.5 z-10'
+            : onClick
+              ? 'hover:-translate-y-1'
+              : ''
+  } ${dimmed ? 'opacity-60' : 'opacity-100'} ${
+    onClick || onPointerDown
+      ? touchDragEnabled
+        ? 'cursor-grab active:cursor-grabbing'
+        : 'cursor-pointer active:scale-95'
+      : 'cursor-default'
+  }`;
 
   const cardInner = (
     <>
@@ -76,6 +114,20 @@ export const PlayingCard: React.FC<PlayingCardProps> = ({
         </span>
         <span className="text-[12px] sm:text-[13px] -mt-0.5">{suitChar}</span>
       </div>
+
+      {/* Just-drawn indicator badge */}
+      {justDrawn && !selected && !pairedBadge && (
+        <span className="absolute -top-2 right-1 px-1 py-[1px] rounded bg-emerald-400 text-slate-950 text-[8px] font-extrabold leading-none shadow-sm">
+          NEW
+        </span>
+      )}
+
+      {/* Wild paired-beside-rank badge */}
+      {pairedBadge && (
+        <span className="absolute -top-2 right-0.5 px-1 py-[1px] rounded bg-emerald-400 text-slate-950 text-[8px] font-extrabold leading-none shadow-sm font-mono-num">
+          {pairedBadge}
+        </span>
+      )}
 
       {/* Center watermark suit or tag */}
       <div className={`flex h-full w-full items-center justify-center ${colorText}`}>
@@ -91,7 +143,7 @@ export const PlayingCard: React.FC<PlayingCardProps> = ({
       {/* Subtle corner badge for Wild or -100 Three */}
       {wild && (
         <span className="absolute bottom-1 right-1 text-[9px] font-extrabold uppercase tracking-tight text-amber-700">
-          W
+          {card.rank === 'JOKER' ? 'J' : '2'}
         </span>
       )}
       {three && (
@@ -102,9 +154,13 @@ export const PlayingCard: React.FC<PlayingCardProps> = ({
     </>
   );
 
-  if (!onClick) {
+  if (!onClick && !onPointerDown) {
     return (
-      <div aria-label={`${card.rank} ${card.suit}`} className={sharedClassName}>
+      <div
+        aria-label={`${card.rank} ${card.suit}`}
+        data-hand-drop-rank={dataDropRank}
+        className={sharedClassName}
+      >
         {cardInner}
       </div>
     );
@@ -114,6 +170,8 @@ export const PlayingCard: React.FC<PlayingCardProps> = ({
     <button
       type="button"
       onClick={onClick}
+      onPointerDown={onPointerDown}
+      data-hand-drop-rank={dataDropRank}
       aria-pressed={selected}
       aria-label={`${card.rank} ${card.suit}`}
       className={sharedClassName}
